@@ -21,6 +21,7 @@ public final class FileClassifier {
             case "kt" -> "kotlin";
             case "yml", "yaml" -> "yaml";
             case "js", "mjs", "cjs" -> "javascript";
+            case "php", "phtml", "inc" -> "php";
             default -> ext;
         };
     }
@@ -47,6 +48,15 @@ public final class FileClassifier {
             } else if (dir.equals("resources")) {
                 return "RESOURCE";
             }
+        }
+        if (name.endsWith(".php") || name.endsWith(".phtml") || name.endsWith(".inc")) {
+            for (int i = 0; i < segments.length - 1; i++) {
+                String dir = segments[i].toLowerCase(Locale.ROOT);
+                if (dir.equals("tests") || dir.equals("test")) {
+                    return "SOURCE_TEST";
+                }
+            }
+            return "SOURCE_MAIN";
         }
         if (name.endsWith(".md")) {
             return "DOC";

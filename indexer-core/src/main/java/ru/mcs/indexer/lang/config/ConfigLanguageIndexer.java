@@ -64,7 +64,8 @@ public final class ConfigLanguageIndexer implements LanguageIndexer {
         try {
             switch (extension) {
                 case "properties" -> PropertiesParser.parse(ctx.content(), sink);
-                case "yml", "yaml", "json" -> YamlParser.parse(ctx.content(), sink);
+                case "yml", "yaml" -> YamlParser.parse(ctx.content(), sink);
+                case "json" -> JsonParser.parse(ctx.content(), sink);
                 case "toml" -> TomlParser.parse(ctx.content(), sink);
                 default -> {
                 }

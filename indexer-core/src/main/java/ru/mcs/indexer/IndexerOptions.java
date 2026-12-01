@@ -26,7 +26,8 @@ public record IndexerOptions(
 
     public static final Set<String> DEFAULT_EXTENSIONS = Set.of(
             "java", "gradle", "kts", "properties", "yml", "yaml", "json",
-            "toml", "css", "md", "sql", "xml", "txt");
+            "toml", "css", "md", "sql", "xml", "txt",
+            "php", "phtml");
 
     public static final Set<String> KNOWN_LANGUAGES = Set.of("java", "javascript", "zig", "kotlin");
 
