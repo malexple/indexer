@@ -11,6 +11,7 @@ import ru.mcs.indexer.files.SelectedFile;
 import ru.mcs.indexer.files.SelectionResult;
 import ru.mcs.indexer.files.SkippedFile;
 import ru.mcs.indexer.lang.LanguageRegistry;
+import ru.mcs.indexer.lang.LanguageSchemas;
 import ru.mcs.indexer.lang.java.SourceRoots;
 import ru.mcs.indexer.pipeline.FileIndexPipeline;
 import ru.mcs.indexer.util.Log;
@@ -44,10 +45,10 @@ public final class IndexerApp {
     private static final int FULL_RUN_RECOMMENDED_AFTER = 100;
     private static final double VACUUM_THRESHOLD = 0.20;
 
-    private static final List<String> STAT_TABLES = List.of(
+    static final List<String> STAT_TABLES = LanguageSchemas.composeStatTables(List.of(
             "files", "types", "members", "calls", "imports", "annotations", "type_relations",
             "type_deps", "config_entries", "gradle_modules", "gradle_deps", "java_modules",
-            "module_directives", "index_errors");
+            "module_directives", "index_errors"), LanguageSchemas.ALL);
 
     private IndexerApp() {
     }

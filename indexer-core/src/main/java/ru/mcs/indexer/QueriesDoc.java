@@ -1,9 +1,11 @@
 package ru.mcs.indexer;
 
+import ru.mcs.indexer.lang.LanguageSchemas;
 import ru.mcs.indexer.util.Log;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -33,6 +35,13 @@ public final class QueriesDoc {
                 return;
             }
             byte[] content = in.readAllBytes();
+            if (name.equals("QUERIES.md")) {
+                String extra = LanguageSchemas.queriesFragments();
+                if (!extra.isEmpty()) {
+                    content = (new String(content, StandardCharsets.UTF_8) + "\n" + extra)
+                            .getBytes(StandardCharsets.UTF_8);
+                }
+            }
             Path target = directory.resolve(name);
             if (Files.exists(target) && Arrays.equals(Files.readAllBytes(target), content)) {
                 return;

@@ -25,10 +25,10 @@ public class IndexTools {
         return queries.indexInfo(workspace, Boolean.TRUE.equals(includeSchema));
     }
 
-    @McpTool(name = "find_type", annotations = @McpTool.McpAnnotations(readOnlyHint = true, destructiveHint = false, idempotentHint = true, openWorldHint = false), description = "Find classes, interfaces, enums and records by simple name, "
+    @McpTool(name = "find_type", annotations = @McpTool.McpAnnotations(readOnlyHint = true, destructiveHint = false, idempotentHint = true, openWorldHint = false), description = "Find classes, interfaces, enums, records, traits and namespace-level functions by simple name, "
             + "fully qualified name or name suffix. Returns project, fqn, kind, file path and line range.")
     public String findType(
-            @McpToolParam(description = "Simple name, fqn or suffix, e.g. IndexWriter.", required = true) String name,
+            @McpToolParam(description = "Simple name, fqn or suffix, e.g. IndexWriter or Foo\\Bar (PHP namespaces use a backslash).", required = true) String name,
             @McpToolParam(description = PROJECT, required = false) String project,
             @McpToolParam(description = WORKSPACE, required = false) String workspace) {
         return queries.findType(name, project, workspace);
@@ -44,7 +44,8 @@ public class IndexTools {
     }
 
     @McpTool(name = "read_source", annotations = @McpTool.McpAnnotations(readOnlyHint = true, destructiveHint = false, idempotentHint = true, openWorldHint = false), description = "Source text of a type, or of the members whose signature starts "
-            + "with the given prefix (e.g. 'writeFile('). Cheaper than reading whole files.")
+            + "with the given prefix (e.g. 'writeFile('). A namespace-level function (PHP) is read by name or fqn "
+            + "without member. Cheaper than reading whole files.")
     public String readSource(
             @McpToolParam(description = "Fully qualified type name.", required = true) String fqn,
             @McpToolParam(description = "Member signature prefix; omit to read the whole type.", required = false) String member,
@@ -74,10 +75,10 @@ public class IndexTools {
         return queries.search(text, project, limit == null ? 10 : limit, workspace);
     }
 
-    @McpTool(name = "callers", annotations = @McpTool.McpAnnotations(readOnlyHint = true, destructiveHint = false, idempotentHint = true, openWorldHint = false), description = "Where a method is called: file, line, calling type and member. "
+    @McpTool(name = "callers", annotations = @McpTool.McpAnnotations(readOnlyHint = true, destructiveHint = false, idempotentHint = true, openWorldHint = false), description = "Where a method or function is called: file, line, calling type and member. "
             + "Pass ownerFqn to keep only calls the solver resolved to that type.")
     public String callers(
-            @McpToolParam(description = "Method name, e.g. writeFile.", required = true) String name,
+            @McpToolParam(description = "Method or function name, e.g. writeFile; a qualified name (ns\\fn) also filters by namespace.", required = true) String name,
             @McpToolParam(description = "Owner type fqn to restrict to resolved calls.", required = false) String ownerFqn,
             @McpToolParam(description = PROJECT, required = false) String project,
             @McpToolParam(description = WORKSPACE, required = false) String workspace) {

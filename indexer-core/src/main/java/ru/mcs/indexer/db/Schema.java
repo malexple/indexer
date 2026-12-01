@@ -1,15 +1,17 @@
 package ru.mcs.indexer.db;
 
+import ru.mcs.indexer.lang.LanguageSchemas;
+
 import java.util.List;
 
 public final class Schema {
 
     public static final int VERSION = 3;
 
-    private static final String PROJECT_FILES = "SELECT id FROM files WHERE project_id = ?";
+    public static final String PROJECT_FILES = "SELECT id FROM files WHERE project_id = ?";
 
     /** Every statement takes exactly one parameter: the project slug. Run with foreign_keys = OFF. */
-    public static final List<String> WIPE_PROJECT = List.of(
+    private static final List<String> BASE_WIPE = List.of(
             "DELETE FROM index_errors WHERE project_id = ?",
             "DELETE FROM type_deps WHERE file_id IN (" + PROJECT_FILES + ")",
             "DELETE FROM calls WHERE file_id IN (" + PROJECT_FILES + ")",
@@ -29,7 +31,7 @@ public final class Schema {
             "DELETE FROM files WHERE project_id = ?",
             "DELETE FROM meta WHERE scope = ?");
 
-    public static final List<String> STATEMENTS = List.of(
+    private static final List<String> BASE_STATEMENTS = List.of(
             """
             CREATE TABLE IF NOT EXISTS meta (
               scope TEXT NOT NULL,
@@ -228,6 +230,10 @@ public final class Schema {
             )""",
             "INSERT OR IGNORE INTO meta(scope, key, value) VALUES ('', 'schema_version', '" + VERSION + "')"
     );
+
+    public static final List<String> WIPE_PROJECT = LanguageSchemas.composeWipe(BASE_WIPE, LanguageSchemas.ALL);
+
+    public static final List<String> STATEMENTS = LanguageSchemas.composeDdl(BASE_STATEMENTS, LanguageSchemas.ALL);
 
     private Schema() {
     }

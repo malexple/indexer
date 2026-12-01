@@ -21,24 +21,16 @@ public class IndexQueries {
     private static final int MAX_LINES = 400;
     private static final int LIST_LIMIT = 15;
 
-    private static final String SCHEMA_HINT = """
-            tables: projects(slug) files(id,project_id,path,module,lang,kind,size_bytes,line_count,sha256,content,indexed_at) \
-            types(id,file_id,parent_type_id,fqn,simple_name,package,kind,modifiers,is_public,line_from,line_to,doc_summary) \
-            type_relations(type_id,relation,target_name,target_fqn,resolved) \
-            members(id,type_id,file_id,kind,name,signature,return_type,modifiers,line_from,line_to,doc_summary) \
-            calls(file_id,caller_member_id,call_kind,callee_name,callee_owner_fqn,callee_signature,resolved,line) \
-            type_deps(from_type_id,to_fqn,dep_kind,resolved) annotations(file_id,owner_kind,owner_id,name,args,line) \
-            imports(file_id,name,is_static,is_asterisk,line) gradle_modules(id,project_id,name,dir,build_file) \
-            gradle_deps(module_id,config,dep_kind,target,line) java_modules(id,file_id,name,is_open) \
-            module_directives(java_module_id,directive,target,extra,line) config_entries(file_id,key_path,value,line) \
-            index_errors(project_id,file_id,path,stage,message) code_fts(path,content) meta(scope,key,value)
-            notes: types, members, calls, type_deps reach their project through files.project_id; line numbers refer to \
-            files.content with \\n endings; code_fts text must be wrapped in double quotes; resolved=0 means a best-effort name.""";
+    private static final String SCHEMA_NOTES = """
+            notes: types, members, calls, type_deps reach their project through files.project_id; members.type_id is NULL \
+            for namespace-level functions and constants (their qualified name is in members.fqn); line numbers refer to \
+            files.content with \\n endings; code_fts text must be wrapped in double quotes; resolved=0 means a best-effort \
+            name; PHP namespaces are separated by a backslash.""";
 
     private static final Pattern JDK_PREFIX = Pattern.compile("\\bjava\\.(?:lang|util|io|sql|time|nio\\.file)\\.(?=[A-Z])");
 
     private record TypeRow(long id, String project, String kind, String modifiers, String path, int from, int to,
-                           String doc, String simpleName) {
+                           String doc, String simpleName, String pkg) {
     }
 
     @FunctionalInterface
@@ -87,24 +79,37 @@ public class IndexQueries {
                 }
             }
             if (includeSchema) {
-                b.line(SCHEMA_HINT);
+                b.line(schemaHint(c));
             }
         });
     }
 
     public String findType(String name, String project, String workspace) {
         return run(workspace, (ws, c, b) -> {
-            String like = "%." + escapeLike(name);
+            String bare = name.strip();
+            if (bare.startsWith("\\")) {
+                bare = bare.substring(1);
+            }
+            String dotSuffix = "%." + escapeLike(bare);
+            String slashSuffix = "%\\\\" + escapeLike(bare);
             try (PreparedStatement ps = c.prepareStatement(
                     "SELECT f.project_id AS project, t.fqn, t.kind, f.path, t.line_from AS from_line, t.line_to AS to_line "
                             + "FROM types t JOIN files f ON f.id = t.file_id "
-                            + "WHERE (t.simple_name = ? OR t.fqn = ? OR t.fqn LIKE ? ESCAPE '\\') "
-                            + "AND (? IS NULL OR f.project_id = ?) ORDER BY f.project_id, t.fqn LIMIT 30")) {
-                Jdbc.bind(ps, new Object[]{name, name, like, project, project});
+                            + "WHERE (t.simple_name = ? OR t.fqn = ? OR t.fqn LIKE ? ESCAPE '\\' OR t.fqn LIKE ? ESCAPE '\\') "
+                            + "AND (? IS NULL OR f.project_id = ?) "
+                            + "UNION ALL "
+                            + "SELECT f.project_id, m.fqn, m.kind, f.path, m.line_from, m.line_to "
+                            + "FROM members m JOIN files f ON f.id = m.file_id "
+                            + "WHERE m.type_id IS NULL AND m.fqn IS NOT NULL "
+                            + "AND (m.name = ? OR m.fqn = ? OR m.fqn LIKE ? ESCAPE '\\') "
+                            + "AND (? IS NULL OR f.project_id = ?) "
+                            + "ORDER BY 1, 2 LIMIT 30")) {
+                Jdbc.bind(ps, new Object[]{bare, bare, dotSuffix, slashSuffix, project, project,
+                        bare, bare, slashSuffix, project, project});
                 try (ResultSet rs = ps.executeQuery()) {
                     int rows = Jdbc.table(rs, b, 30);
                     if (rows == 0) {
-                        b.line("no type matches '" + name + "'; try a shorter name or search");
+                        b.line("no type or function matches '" + name + "'; try a shorter name or search");
                     }
                 }
             }
@@ -124,7 +129,7 @@ public class IndexQueries {
                 return;
             }
             TypeRow t = types.get(0);
-            String pkg = packageOf(fqn);
+            String pkg = t.pkg() != null ? t.pkg() : packageOf(fqn);
             b.line("type: " + fqn + " [" + t.kind() + "] " + t.project() + " " + t.path() + ":" + t.from() + "-" + t.to()
                     + (t.modifiers().isEmpty() ? "" : " " + t.modifiers()));
             if (t.doc() != null && !t.doc().isBlank()) {
@@ -203,6 +208,23 @@ public class IndexQueries {
                     }
                 }
             }
+            if (found[0] == 0 && wholeType) {
+                String function = fqn.startsWith("\\") ? fqn.substring(1) : fqn;
+                try (PreparedStatement ps = c.prepareStatement(
+                        "SELECT f.project_id, f.path, f.content, m.line_from, m.line_to, m.signature FROM members m "
+                                + "JOIN files f ON f.id = m.file_id WHERE m.type_id IS NULL AND m.kind = 'FUNCTION' "
+                                + "AND (m.fqn = ? OR m.name = ?) AND (? IS NULL OR f.project_id = ?) "
+                                + "ORDER BY f.project_id, f.path LIMIT 3")) {
+                    Jdbc.bind(ps, new Object[]{function, function, project, project});
+                    try (ResultSet rs = ps.executeQuery()) {
+                        while (rs.next()) {
+                            found[0]++;
+                            printSource(b, rs.getString(1), rs.getString(2), rs.getString(3), rs.getInt(4),
+                                    rs.getInt(5), rs.getString(6));
+                        }
+                    }
+                }
+            }
             if (found[0] == 0) {
                 b.line("nothing found for " + fqn + (wholeType ? "" : " member '" + member + "'")
                         + "; check names with find_type / context");
@@ -248,13 +270,22 @@ public class IndexQueries {
 
     public String callers(String name, String ownerFqn, String project, String workspace) {
         return run(workspace, (ws, c, b) -> {
+            String bare = name.strip();
+            if (bare.startsWith("\\")) {
+                bare = bare.substring(1);
+            }
+            int slash = bare.lastIndexOf('\\');
+            String simple = bare.substring(slash + 1);
+            String qualified = slash >= 0 ? bare : null;
+            String owner = blankToNull(ownerFqn);
             try (PreparedStatement ps = c.prepareStatement("SELECT f.project_id AS project, f.path, cl.line, "
                     + "COALESCE(ct.fqn, '') AS caller_type, COALESCE(cm.signature, '') AS caller_member, cl.resolved "
                     + "FROM calls cl JOIN files f ON f.id = cl.file_id "
                     + "LEFT JOIN members cm ON cm.id = cl.caller_member_id LEFT JOIN types ct ON ct.id = cm.type_id "
-                    + "WHERE cl.callee_name = ? AND (? IS NULL OR cl.callee_owner_fqn = ?) "
+                    + "WHERE cl.callee_name = ? AND (? IS NULL OR cl.callee_fqn = ?) "
+                    + "AND (? IS NULL OR cl.callee_owner_fqn = ?) "
                     + "AND (? IS NULL OR f.project_id = ?) ORDER BY f.project_id, f.path, cl.line LIMIT 100")) {
-                Jdbc.bind(ps, new Object[]{name, blankToNull(ownerFqn), blankToNull(ownerFqn), project, project});
+                Jdbc.bind(ps, new Object[]{simple, qualified, qualified, owner, owner, project, project});
                 try (ResultSet rs = ps.executeQuery()) {
                     if (Jdbc.table(rs, b, 100) == 0) {
                         b.line("no calls named '" + name + "'");
@@ -292,6 +323,19 @@ public class IndexQueries {
         }
     }
 
+    private static String schemaHint(Connection c) throws SQLException {
+        List<String> tables = new ArrayList<>();
+        Jdbc.query(c, "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' "
+                + "AND name NOT LIKE 'code\\_fts\\_%' ESCAPE '\\' ORDER BY rowid", rs -> tables.add(rs.getString(1)));
+        StringBuilder out = new StringBuilder("tables:");
+        for (String table : tables) {
+            List<String> columns = new ArrayList<>();
+            Jdbc.query(c, "SELECT name FROM pragma_table_info('" + table + "')", rs -> columns.add(rs.getString(1)));
+            out.append(' ').append(table).append('(').append(String.join(",", columns)).append(')');
+        }
+        return out + "\n" + SCHEMA_NOTES;
+    }
+
     private static String packageOf(String fqn) {
         StringBuilder pkg = new StringBuilder();
         for (String part : fqn.split("\\.")) {
@@ -310,7 +354,7 @@ public class IndexQueries {
     private static String shorten(String text, String pkg) {
         String result = JDK_PREFIX.matcher(text).replaceAll("");
         if (!pkg.isEmpty()) {
-            result = result.replaceAll("\\b" + Pattern.quote(pkg) + "\\.(?=[A-Z])", "");
+            result = result.replaceAll("\\b" + Pattern.quote(pkg) + "[.\\\\](?=[A-Z])", "");
         }
         return result;
     }
@@ -333,10 +377,10 @@ public class IndexQueries {
     private static List<TypeRow> findExact(Connection c, String fqn, String project) throws SQLException {
         List<TypeRow> rows = new ArrayList<>();
         Jdbc.query(c, "SELECT t.id, f.project_id, t.kind, t.modifiers, f.path, t.line_from, t.line_to, t.doc_summary, "
-                + "t.simple_name FROM types t JOIN files f ON f.id = t.file_id WHERE t.fqn = ? "
+                + "t.simple_name, t.package FROM types t JOIN files f ON f.id = t.file_id WHERE t.fqn = ? "
                 + "AND (? IS NULL OR f.project_id = ?) ORDER BY f.project_id", rs -> rows.add(new TypeRow(rs.getLong(1),
                 rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5), rs.getInt(6), rs.getInt(7),
-                rs.getString(8), rs.getString(9))), fqn, project, project);
+                rs.getString(8), rs.getString(9), rs.getString(10))), fqn, project, project);
         return rows;
     }
 
