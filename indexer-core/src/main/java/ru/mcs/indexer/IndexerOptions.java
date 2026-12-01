@@ -29,15 +29,16 @@ public record IndexerOptions(
             "toml", "css", "md", "sql", "xml", "txt",
             "php", "phtml");
 
-    public static final Set<String> KNOWN_LANGUAGES = Set.of("java", "javascript", "zig", "kotlin");
+    public static final Set<String> KNOWN_LANGUAGES = Set.of("java", "javascript", "zig", "kotlin", "php");
 
-    public static final Set<String> IMPLEMENTED_LANGUAGES = Set.of("java");
+    public static final Set<String> IMPLEMENTED_LANGUAGES = Set.of("java", "php");
 
     public static final Map<String, Set<String>> LANGUAGE_EXTENSIONS = Map.of(
             "java", Set.of("java"),
             "javascript", Set.of("js", "mjs", "cjs"),
             "zig", Set.of("zig"),
-            "kotlin", Set.of("kt"));
+            "kotlin", Set.of("kt"),
+            "php", Set.of("php", "phtml"));
 
     public IndexerOptions(Path root, Path out, Set<String> languages, Set<String> extensions,
                           List<String> excludes, int maxFileKb, boolean incremental, boolean noSource,

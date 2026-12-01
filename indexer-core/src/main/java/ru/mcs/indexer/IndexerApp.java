@@ -75,7 +75,8 @@ public final class IndexerApp {
             log.debug("java source root: " + sourceRoot);
         }
         int cores = Runtime.getRuntime().availableProcessors();
-        int defaultWorkers = options.noResolve() ? Math.min(cores, MAX_PARSE_WORKERS)
+        int defaultWorkers = (options.noResolve() || !options.languages().contains("java"))
+                ? Math.min(cores, MAX_PARSE_WORKERS)
                 : Math.min(cores, DEFAULT_RESOLVE_WORKERS);
         int workers = Math.max(1, Integer.getInteger("indexer.threads", defaultWorkers));
 

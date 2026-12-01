@@ -89,7 +89,11 @@ public final class PushCommand implements Callable<Integer> {
                     request(api + "/db").PUT(HttpRequest.BodyPublishers.ofFile(gz)).build());
             return report(response, "database uploaded", log);
         } finally {
-            Files.deleteIfExists(gz);
+            try {
+                Files.deleteIfExists(gz);
+            } catch (IOException e) {
+                gz.toFile().deleteOnExit();
+            }
         }
     }
 

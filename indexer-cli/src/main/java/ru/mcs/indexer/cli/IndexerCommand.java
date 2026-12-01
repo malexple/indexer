@@ -37,7 +37,7 @@ public final class IndexerCommand implements Callable<Integer> {
 
     @Option(names = {"-l", "--lang"}, split = ",", defaultValue = "java", paramLabel = "LANG",
             description = "Languages parsed into AST, comma-separated (default: ${DEFAULT-VALUE}). "
-                    + "Known: java, javascript, zig, kotlin.")
+                    + "Known: java, php, javascript, zig, kotlin.")
     private List<String> languages = new ArrayList<>();
 
     @Option(names = "--include-ext", split = ",", paramLabel = "EXT",

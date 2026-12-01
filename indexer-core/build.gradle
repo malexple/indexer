@@ -3,6 +3,8 @@ plugins {
 }
 
 dependencies {
+    implementation 'io.github.bonede:tree-sitter:0.24.4'
+    implementation 'io.github.bonede:tree-sitter-php:0.23.11'
     implementation 'com.github.javaparser:javaparser-symbol-solver-core:3.28.2'
     implementation 'org.xerial:sqlite-jdbc:3.53.2.0'
     implementation 'org.yaml:snakeyaml:2.6'
@@ -19,4 +21,23 @@ tasks.named('jar') {
                 'Implementation-Title': 'Indexer core',
                 'Implementation-Version': project.version.toString())
     }
+}
+
+// Spikes (tree-sitter experiments); remove together with the spike classes when no longer needed.
+tasks.register('phpSpike', JavaExec) {
+    group = 'verification'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'ru.mcs.indexer.lang.php.PhpTreeSitterSpike'
+    jvmArgs '-Xmx2g'
+    systemProperty 'spike.trace', findProperty('spikeTrace') ?: 'false'
+    args = [findProperty('spikeRoot') ?: '.', findProperty('spikeThreads') ?: '1',
+            findProperty('spikeMode') ?: 'cursor']
+}
+
+tasks.register('phpQuerySpike', JavaExec) {
+    group = 'verification'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'ru.mcs.indexer.lang.php.PhpTreeSitterQuerySpike'
+    jvmArgs '-Xmx2g'
+    args = [findProperty('spikeRoot') ?: '.', findProperty('spikeThreads') ?: '1']
 }

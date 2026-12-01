@@ -10,6 +10,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -174,12 +175,20 @@ public class IndexQueries {
                             + "AND to_fqn NOT LIKE 'java.%' AND to_fqn NOT LIKE 'javax.%' AND to_fqn <> ? ORDER BY to_fqn",
                     rs -> shorten(rs.getString(1), pkg), t.id(), fqn);
             inline(b, "used by:", c, "SELECT DISTINCT t2.fqn FROM type_deps d JOIN types t2 ON t2.id = d.from_type_id "
-                            + "WHERE d.to_fqn = ? AND t2.id <> ? ORDER BY t2.fqn LIMIT " + LIST_LIMIT,
+                            + "JOIN files f ON f.id = t2.file_id WHERE d.to_fqn = ? AND t2.id <> ? "
+                            + "AND f.kind <> 'SOURCE_TEST' ORDER BY t2.fqn LIMIT " + LIST_LIMIT,
                     rs -> shorten(rs.getString(1), pkg), fqn, t.id());
-            inline(b, "resolved callers (class xN):", c, "SELECT ct.fqn, COUNT(*) FROM calls cl "
-                    + "JOIN members cm ON cm.id = cl.caller_member_id JOIN types ct ON ct.id = cm.type_id "
-                    + "WHERE cl.callee_owner_fqn = ? AND ct.fqn <> ? GROUP BY ct.fqn ORDER BY 2 DESC, 1 LIMIT "
-                    + LIST_LIMIT, rs -> shorten(rs.getString(1), pkg) + " x" + rs.getInt(2), fqn, fqn);
+            inline(b, "used by (functions, templates):", c, "SELECT DISTINCT f.path FROM type_deps d "
+                            + "JOIN files f ON f.id = d.file_id WHERE d.to_fqn = ? AND d.from_type_id IS NULL "
+                            + "AND f.kind <> 'SOURCE_TEST' ORDER BY f.path LIMIT " + LIST_LIMIT,
+                    rs -> rs.getString(1), fqn);
+            inline(b, "resolved callers (class xN):", c, "SELECT COALESCE(ct.fqn, cm.fqn, f.path), COUNT(*) FROM calls cl "
+                    + "JOIN files f ON f.id = cl.file_id LEFT JOIN members cm ON cm.id = cl.caller_member_id "
+                    + "LEFT JOIN types ct ON ct.id = cm.type_id WHERE cl.callee_owner_fqn = ? "
+                    + "AND COALESCE(ct.fqn, '') <> ? AND f.kind <> 'SOURCE_TEST' "
+                    + "GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT " + LIST_LIMIT,
+                    rs -> shorten(rs.getString(1), pkg) + " x" + rs.getInt(2), fqn, fqn);
+            testUsage(b, c, fqn);
         });
     }
 
@@ -269,6 +278,14 @@ public class IndexQueries {
     }
 
     public String callers(String name, String ownerFqn, String project, String workspace) {
+        return callers(name, ownerFqn, null, project, workspace);
+    }
+
+    public String callers(String name, String ownerFqn, String scope, String project, String workspace) {
+        String mode = scope == null || scope.isBlank() ? "all" : scope.strip().toLowerCase(Locale.ROOT);
+        if (!mode.equals("all") && !mode.equals("main") && !mode.equals("tests")) {
+            throw new IllegalArgumentException("scope must be main, tests or all");
+        }
         return run(workspace, (ws, c, b) -> {
             String bare = name.strip();
             if (bare.startsWith("\\")) {
@@ -278,17 +295,34 @@ public class IndexQueries {
             String simple = bare.substring(slash + 1);
             String qualified = slash >= 0 ? bare : null;
             String owner = blankToNull(ownerFqn);
+            String where = "cl.callee_name = ? AND (? IS NULL OR cl.callee_fqn = ?) "
+                    + "AND (? IS NULL OR cl.callee_owner_fqn = ?) AND (? IS NULL OR f.project_id = ?)";
+            Object[] params = {simple, qualified, qualified, owner, owner, project, project};
+            long[] total = new long[2];
+            Jdbc.query(c, "SELECT COALESCE(SUM(f.kind <> 'SOURCE_TEST'), 0), COALESCE(SUM(f.kind = 'SOURCE_TEST'), 0) "
+                    + "FROM calls cl JOIN files f ON f.id = cl.file_id WHERE " + where, rs -> {
+                total[0] = rs.getLong(1);
+                total[1] = rs.getLong(2);
+                return true;
+            }, params);
+            if (total[0] + total[1] == 0) {
+                b.line("no calls named '" + name + "'");
+                return;
+            }
+            b.line("calls: " + total[0] + " in main code, " + total[1] + " in tests (scope=" + mode
+                    + ", main code first, at most 100 rows)");
+            String filter = mode.equals("main") ? " AND f.kind <> 'SOURCE_TEST'"
+                    : mode.equals("tests") ? " AND f.kind = 'SOURCE_TEST'" : "";
             try (PreparedStatement ps = c.prepareStatement("SELECT f.project_id AS project, f.path, cl.line, "
                     + "COALESCE(ct.fqn, '') AS caller_type, COALESCE(cm.signature, '') AS caller_member, cl.resolved "
                     + "FROM calls cl JOIN files f ON f.id = cl.file_id "
                     + "LEFT JOIN members cm ON cm.id = cl.caller_member_id LEFT JOIN types ct ON ct.id = cm.type_id "
-                    + "WHERE cl.callee_name = ? AND (? IS NULL OR cl.callee_fqn = ?) "
-                    + "AND (? IS NULL OR cl.callee_owner_fqn = ?) "
-                    + "AND (? IS NULL OR f.project_id = ?) ORDER BY f.project_id, f.path, cl.line LIMIT 100")) {
-                Jdbc.bind(ps, new Object[]{simple, qualified, qualified, owner, owner, project, project});
+                    + "WHERE " + where + filter
+                    + " ORDER BY (f.kind = 'SOURCE_TEST'), f.project_id, f.path, cl.line LIMIT 100")) {
+                Jdbc.bind(ps, params);
                 try (ResultSet rs = ps.executeQuery()) {
                     if (Jdbc.table(rs, b, 100) == 0) {
-                        b.line("no calls named '" + name + "'");
+                        b.line("no calls in scope '" + mode + "'");
                     }
                 }
             }
@@ -320,6 +354,19 @@ public class IndexQueries {
         Jdbc.query(c, sql, rs -> items.add(formatter.format(rs)), params);
         if (!items.isEmpty()) {
             b.line(title + " " + String.join(", ", items));
+        }
+    }
+
+    private static void testUsage(Budget b, Connection c, String fqn) throws SQLException {
+        long[] n = new long[2];
+        Jdbc.query(c, "SELECT COUNT(*), COUNT(DISTINCT cl.file_id) FROM calls cl JOIN files f ON f.id = cl.file_id "
+                + "WHERE cl.callee_owner_fqn = ? AND f.kind = 'SOURCE_TEST'", rs -> {
+            n[0] = rs.getLong(1);
+            n[1] = rs.getLong(2);
+            return true;
+        }, fqn);
+        if (n[0] > 0) {
+            b.line("in tests: " + n[0] + " calls in " + n[1] + " files (callers with scope=tests lists them)");
         }
     }
 

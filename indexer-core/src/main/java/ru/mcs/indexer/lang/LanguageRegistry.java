@@ -4,6 +4,7 @@ import ru.mcs.indexer.IndexerOptions;
 import ru.mcs.indexer.lang.config.ConfigLanguageIndexer;
 import ru.mcs.indexer.lang.gradle.GradleLanguageIndexer;
 import ru.mcs.indexer.lang.java.JavaLanguageIndexer;
+import ru.mcs.indexer.lang.php.PhpLanguageIndexer;
 
 import java.nio.file.Path;
 import java.util.HashMap;
@@ -24,6 +25,9 @@ public final class LanguageRegistry {
         for (String language : options.languages()) {
             if (language.equals("java")) {
                 registry.register(new JavaLanguageIndexer(javaSourceRoots, !options.noResolve()));
+            }
+            if (language.equals("php")) {
+                registry.register(new PhpLanguageIndexer());
             }
         }
         return registry;

@@ -36,6 +36,9 @@ public final class FileIndexPipeline {
     private static final int FAILED = 1;
     private static final int UNCHANGED = 2;
 
+    /** Recursive-descent parsers need a big stack for deeply nested sources (-Dindexer.stackMb, default 64). */
+    private static final long WORKER_STACK_BYTES = Long.getLong("indexer.stackMb", 64L) * 1024 * 1024;
+
     private static final class Timings {
         final LongAdder totalNanos = new LongAdder();
         final List<Map.Entry<String, Long>> samples = Collections.synchronizedList(new ArrayList<>());
@@ -64,7 +67,7 @@ public final class FileIndexPipeline {
         ThreadSampler sampler = Boolean.getBoolean("indexer.profile")
                 ? new ThreadSampler("indexer-worker", log) : null;
         ExecutorService pool = Executors.newFixedThreadPool(workers, runnable -> {
-            Thread thread = new Thread(runnable, "indexer-worker");
+            Thread thread = new Thread(null, runnable, "indexer-worker", WORKER_STACK_BYTES);
             thread.setDaemon(true);
             return thread;
         });

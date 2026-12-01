@@ -35,7 +35,7 @@ public class IndexTools {
     }
 
     @McpTool(name = "context", annotations = @McpTool.McpAnnotations(readOnlyHint = true, destructiveHint = false, idempotentHint = true, openWorldHint = false), description = "One-call overview of a type: location, supertypes, subtypes, member "
-            + "signatures with line ranges, non-JDK dependencies, dependents and resolved callers. Use it before reading source.")
+            + "signatures with line ranges, non-JDK dependencies, dependents and resolved callers from main code, plus a count of test usage. Use it before reading source.")
     public String context(
             @McpToolParam(description = "Fully qualified type name, e.g. ru.mcs.indexer.db.IndexWriter.", required = true) String fqn,
             @McpToolParam(description = PROJECT, required = false) String project,
@@ -76,13 +76,15 @@ public class IndexTools {
     }
 
     @McpTool(name = "callers", annotations = @McpTool.McpAnnotations(readOnlyHint = true, destructiveHint = false, idempotentHint = true, openWorldHint = false), description = "Where a method or function is called: file, line, calling type and member. "
-            + "Pass ownerFqn to keep only calls the solver resolved to that type.")
+            + "Pass ownerFqn to keep only calls the solver resolved to that type. The answer starts with totals for main code \n"
+            + "and tests; scope narrows the rows to main or tests (default all, main code first).")
     public String callers(
             @McpToolParam(description = "Method or function name, e.g. writeFile; a qualified name (ns\\fn) also filters by namespace.", required = true) String name,
             @McpToolParam(description = "Owner type fqn to restrict to resolved calls.", required = false) String ownerFqn,
+            @McpToolParam(description = "main, tests or all (default all).", required = false) String scope,
             @McpToolParam(description = PROJECT, required = false) String project,
             @McpToolParam(description = WORKSPACE, required = false) String workspace) {
-        return queries.callers(name, ownerFqn, project, workspace);
+        return queries.callers(name, ownerFqn, scope, project, workspace);
     }
 
     @McpTool(name = "sql", annotations = @McpTool.McpAnnotations(readOnlyHint = true, destructiveHint = false, idempotentHint = true, openWorldHint = false), description = "Escape hatch: one read-only SELECT/WITH statement on the index "
