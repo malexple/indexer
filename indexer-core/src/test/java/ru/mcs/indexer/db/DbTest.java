@@ -47,7 +47,7 @@ class DbTest {
                         .as(table).isEqualTo(1);
             }
             assertThat(db.getGlobalMeta("schema_version")).isEqualTo(String.valueOf(Schema.VERSION));
-            assertThat(db.getGlobalMeta("schema_version")).isEqualTo("2");
+            assertThat(db.getGlobalMeta("schema_version")).isEqualTo(String.valueOf(Schema.VERSION));
             assertThat(db.getGlobalMeta("db_id")).isNotBlank();
             assertThat(db.getGlobalMeta("seq")).isEqualTo("0");
         }
@@ -73,7 +73,7 @@ class DbTest {
         try (Db db = Db.open(file)) {
             db.useProject("test");
             assertThat(db.getMeta("custom")).isEqualTo("value");
-            assertThat(db.getGlobalMeta("schema_version")).isEqualTo("2");
+            assertThat(db.getGlobalMeta("schema_version")).isEqualTo(String.valueOf(Schema.VERSION));
             assertThat(db.getGlobalMeta("db_id")).isEqualTo(dbId);
             assertThat(db.queryLong("SELECT COUNT(*) FROM projects WHERE slug = 'test'")).isEqualTo(1);
         }

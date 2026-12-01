@@ -25,7 +25,7 @@ final class FactsWriter implements AutoCloseable {
         insertType = c.prepareStatement("INSERT INTO types(id, file_id, parent_type_id, fqn, simple_name, package, "
                 + "kind, modifiers, is_public, line_from, line_to, doc_summary) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)");
         insertMember = c.prepareStatement("INSERT INTO members(id, type_id, file_id, kind, name, signature, "
-                + "return_type, modifiers, line_from, line_to, doc_summary) VALUES (?,?,?,?,?,?,?,?,?,?,?)");
+                + "return_type, modifiers, line_from, line_to, doc_summary, fqn) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)");
         insertRelation = c.prepareStatement("INSERT INTO type_relations(type_id, relation, target_name, "
                 + "target_fqn, resolved) VALUES (?,?,?,?,?)");
         insertAnnotation = c.prepareStatement("INSERT INTO annotations(file_id, owner_kind, owner_id, name, args, "
@@ -33,9 +33,9 @@ final class FactsWriter implements AutoCloseable {
         insertImport = c.prepareStatement("INSERT INTO imports(file_id, name, is_static, is_asterisk, line) "
                 + "VALUES (?,?,?,?,?)");
         insertCall = c.prepareStatement("INSERT INTO calls(file_id, caller_member_id, call_kind, callee_name, "
-                + "callee_owner_fqn, callee_signature, resolved, line) VALUES (?,?,?,?,?,?,?,?)");
-        insertDep = c.prepareStatement("INSERT INTO type_deps(from_type_id, to_fqn, dep_kind, resolved) "
-                + "VALUES (?,?,?,?)");
+                + "callee_owner_fqn, callee_signature, resolved, line, callee_fqn) VALUES (?,?,?,?,?,?,?,?,?)");
+        insertDep = c.prepareStatement("INSERT INTO type_deps(file_id, from_type_id, to_fqn, dep_kind, resolved) "
+                + "VALUES (?,?,?,?,?)");
         nextTypeId = db.queryLong("SELECT COALESCE(MAX(id), 0) + 1 FROM types");
         nextMemberId = db.queryLong("SELECT COALESCE(MAX(id), 0) + 1 FROM members");
     }
@@ -81,7 +81,11 @@ final class FactsWriter implements AutoCloseable {
             long id = nextMemberId++;
             memberIds[i] = id;
             insertMember.setLong(1, id);
-            insertMember.setLong(2, typeIds[m.typeLocal()]);
+            if (m.typeLocal() < 0) {
+                insertMember.setNull(2, Types.INTEGER);
+            } else {
+                insertMember.setLong(2, typeIds[m.typeLocal()]);
+            }
             insertMember.setLong(3, fileId);
             insertMember.setString(4, m.kind());
             insertMember.setString(5, m.name());
@@ -91,6 +95,7 @@ final class FactsWriter implements AutoCloseable {
             insertMember.setInt(9, m.lineFrom());
             insertMember.setInt(10, m.lineTo());
             setNullable(insertMember, 11, m.docSummary());
+            setNullable(insertMember, 12, m.fqn());
             insertMember.addBatch();
         }
         insertMember.executeBatch();
@@ -140,15 +145,21 @@ final class FactsWriter implements AutoCloseable {
             setNullable(insertCall, 6, call.calleeSignature());
             insertCall.setInt(7, call.resolved() ? 1 : 0);
             insertCall.setInt(8, call.line());
+            setNullable(insertCall, 9, call.calleeFqn());
             insertCall.addBatch();
         }
         insertCall.executeBatch();
 
         for (FileFacts.DepRow dep : facts.deps()) {
-            insertDep.setLong(1, typeIds[dep.typeLocal()]);
-            insertDep.setString(2, dep.toFqn());
-            insertDep.setString(3, dep.depKind());
-            insertDep.setInt(4, dep.resolved() ? 1 : 0);
+            insertDep.setLong(1, fileId);
+            if (dep.typeLocal() < 0) {
+                insertDep.setNull(2, Types.INTEGER);
+            } else {
+                insertDep.setLong(2, typeIds[dep.typeLocal()]);
+            }
+            insertDep.setString(3, dep.toFqn());
+            insertDep.setString(4, dep.depKind());
+            insertDep.setInt(5, dep.resolved() ? 1 : 0);
             insertDep.addBatch();
         }
         insertDep.executeBatch();

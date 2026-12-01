@@ -22,7 +22,14 @@ public final class FileFacts {
 
     public record MemberRow(int typeLocal, String kind, String name, String signature,
                             String returnType, String modifiers,
-                            int lineFrom, int lineTo, String docSummary) {
+                            int lineFrom, int lineTo, String docSummary, String fqn) {
+
+        /** typeLocal is -1 for namespace-level members (functions, constants); fqn is set for those only. */
+        public MemberRow(int typeLocal, String kind, String name, String signature,
+                         String returnType, String modifiers,
+                         int lineFrom, int lineTo, String docSummary) {
+            this(typeLocal, kind, name, signature, returnType, modifiers, lineFrom, lineTo, docSummary, null);
+        }
     }
 
     public record AnnotationRow(String ownerKind, int ownerLocal, String name, String args, int line) {
@@ -30,7 +37,13 @@ public final class FileFacts {
 
     /** callerLocal is a local member index, or -1 when the call is outside any member. */
     public record CallRow(int callerLocal, String callKind, String calleeName, String calleeOwnerFqn,
-                          String calleeSignature, boolean resolved, int line) {
+                          String calleeSignature, boolean resolved, int line, String calleeFqn) {
+
+        /** calleeFqn is the fully qualified name of a called namespace-level function, when resolved. */
+        public CallRow(int callerLocal, String callKind, String calleeName, String calleeOwnerFqn,
+                       String calleeSignature, boolean resolved, int line) {
+            this(callerLocal, callKind, calleeName, calleeOwnerFqn, calleeSignature, resolved, line, null);
+        }
     }
 
     public record DepRow(int typeLocal, String toFqn, String depKind, boolean resolved) {

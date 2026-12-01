@@ -4,15 +4,14 @@ import java.util.List;
 
 public final class Schema {
 
-    public static final int VERSION = 2;
+    public static final int VERSION = 3;
 
     private static final String PROJECT_FILES = "SELECT id FROM files WHERE project_id = ?";
 
     /** Every statement takes exactly one parameter: the project slug. Run with foreign_keys = OFF. */
     public static final List<String> WIPE_PROJECT = List.of(
             "DELETE FROM index_errors WHERE project_id = ?",
-            "DELETE FROM type_deps WHERE from_type_id IN "
-                    + "(SELECT id FROM types WHERE file_id IN (" + PROJECT_FILES + "))",
+            "DELETE FROM type_deps WHERE file_id IN (" + PROJECT_FILES + ")",
             "DELETE FROM calls WHERE file_id IN (" + PROJECT_FILES + ")",
             "DELETE FROM annotations WHERE file_id IN (" + PROJECT_FILES + ")",
             "DELETE FROM imports WHERE file_id IN (" + PROJECT_FILES + ")",
@@ -130,10 +129,11 @@ public final class Schema {
             """
             CREATE TABLE IF NOT EXISTS members (
               id INTEGER PRIMARY KEY,
-              type_id INTEGER NOT NULL REFERENCES types(id) ON DELETE CASCADE,
+              type_id INTEGER REFERENCES types(id) ON DELETE CASCADE,
               file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
               kind TEXT NOT NULL,
               name TEXT NOT NULL,
+              fqn TEXT,
               signature TEXT NOT NULL,
               return_type TEXT,
               modifiers TEXT NOT NULL DEFAULT '',
@@ -144,6 +144,7 @@ public final class Schema {
             "CREATE INDEX IF NOT EXISTS idx_members_type ON members(type_id)",
             "CREATE INDEX IF NOT EXISTS idx_members_name ON members(name)",
             "CREATE INDEX IF NOT EXISTS idx_members_file ON members(file_id)",
+            "CREATE INDEX IF NOT EXISTS idx_members_fqn ON members(fqn)",
             """
             CREATE TABLE IF NOT EXISTS annotations (
               id INTEGER PRIMARY KEY,
@@ -177,23 +178,27 @@ public final class Schema {
               callee_name TEXT NOT NULL,
               callee_owner_fqn TEXT,
               callee_signature TEXT,
+              callee_fqn TEXT,
               resolved INTEGER NOT NULL DEFAULT 0,
               line INTEGER NOT NULL
             )""",
             "CREATE INDEX IF NOT EXISTS idx_calls_name ON calls(callee_name)",
             "CREATE INDEX IF NOT EXISTS idx_calls_owner ON calls(callee_owner_fqn, callee_name)",
             "CREATE INDEX IF NOT EXISTS idx_calls_caller ON calls(caller_member_id)",
+            "CREATE INDEX IF NOT EXISTS idx_calls_fqn ON calls(callee_fqn)",
             "CREATE INDEX IF NOT EXISTS idx_calls_file ON calls(file_id)",
             """
             CREATE TABLE IF NOT EXISTS type_deps (
               id INTEGER PRIMARY KEY,
-              from_type_id INTEGER NOT NULL REFERENCES types(id) ON DELETE CASCADE,
+              file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+              from_type_id INTEGER REFERENCES types(id) ON DELETE CASCADE,
               to_fqn TEXT NOT NULL,
               dep_kind TEXT NOT NULL,
               resolved INTEGER NOT NULL DEFAULT 0
             )""",
             "CREATE INDEX IF NOT EXISTS idx_deps_from ON type_deps(from_type_id)",
             "CREATE INDEX IF NOT EXISTS idx_deps_to ON type_deps(to_fqn)",
+            "CREATE INDEX IF NOT EXISTS idx_deps_file ON type_deps(file_id)",
             """
             CREATE TABLE IF NOT EXISTS config_entries (
               id INTEGER PRIMARY KEY,

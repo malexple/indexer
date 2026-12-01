@@ -117,7 +117,7 @@ class IndexerAppTest {
                             List.of("SKIP_BINARY", "bin.txt", 1),
                             List.of("SKIP_SIZE", "big.txt", 1));
 
-            assertThat(dump(c, "SELECT value FROM meta WHERE key = 'schema_version'")).containsExactly(List.of("2"));
+            assertThat(dump(c, "SELECT value FROM meta WHERE key = 'schema_version'")).containsExactly(List.of("3"));
             assertThat(dump(c, "SELECT value FROM meta WHERE key = 'file_count'")).containsExactly(List.of("3"));
             assertThat(dump(c, "SELECT value FROM meta WHERE key = 'error_count'")).containsExactly(List.of("3"));
             assertThat(dump(c, "SELECT value FROM meta WHERE key = 'source_included'")).containsExactly(List.of("1"));
