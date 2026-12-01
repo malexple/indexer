@@ -390,6 +390,182 @@ final class PhpFactsExtractor {
         String written = text(function);
         Ref ref = resolveFunction(written, node.getStartByte());
         addCall(node, "FUNCTION", lastSegment(written), null, ref.resolved(), ref.fqn());
+        readApiCall(node, lastSegment(written));
+    }
+
+    // ---- framework API calls (hooks, shortcodes, routes) ----
+
+    private record Literal(String value, boolean dynamic) {
+    }
+
+    private void readApiCall(TSNode call, String functionName) {
+        PhpApiCatalog.Entry entry = PhpApiCatalog.defaults().find(functionName);
+        if (entry == null) {
+            return;
+        }
+        List<TSNode> args = arguments(call);
+        StringBuilder name = new StringBuilder();
+        boolean dynamic = false;
+        boolean joined = entry.nameArgs().length > 1;
+        for (int index : entry.nameArgs()) {
+            if (index >= args.size()) {
+                return;
+            }
+            Literal part = literal(args.get(index));
+            dynamic |= part.dynamic();
+            String value = joined ? part.value().replaceAll("^/+|/+$", "") : part.value();
+            if (name.length() > 0 && !value.isEmpty()) {
+                name.append('/');
+            }
+            name.append(value);
+        }
+        if (name.length() == 0) {
+            return;
+        }
+        String targetName = null;
+        String targetOwner = null;
+        if (entry.targetArg() >= 0 && entry.targetArg() < args.size()) {
+            String[] target = target(args.get(entry.targetArg()), call.getStartByte());
+            targetOwner = target[0];
+            targetName = target[1];
+        }
+        Integer priority = null;
+        if (entry.priorityArg() >= 0) {
+            priority = entry.priorityArg() < args.size() ? integer(args.get(entry.priorityArg())) : Integer.valueOf(10);
+        }
+        facts.addApiCall(new FileFacts.ApiCallRow(callerAt(call.getStartByte()), entry.api(), entry.role(),
+                name.toString(), dynamic, targetName, targetOwner, priority, line(call)));
+    }
+
+    private List<TSNode> arguments(TSNode call) {
+        List<TSNode> result = new ArrayList<>();
+        TSNode list = field(call, "arguments");
+        if (list == null) {
+            return result;
+        }
+        for (int i = 0, n = list.getNamedChildCount(); i < n; i++) {
+            TSNode child = list.getNamedChild(i);
+            if (child.getType().equals("comment")) {
+                continue;
+            }
+            if (child.getType().equals("argument")) {
+                int count = child.getNamedChildCount();
+                if (count == 0) {
+                    continue;
+                }
+                child = child.getNamedChild(count - 1);
+            }
+            result.add(child);
+        }
+        return result;
+    }
+
+    private Literal literal(TSNode node) {
+        String raw = text(node);
+        String type = node.getType();
+        if (type.contains("string") && raw.length() >= 2 && (raw.charAt(0) == '\'' || raw.charAt(0) == '"')
+                && raw.charAt(raw.length() - 1) == raw.charAt(0)) {
+            String inner = raw.substring(1, raw.length() - 1);
+            if (raw.charAt(0) == '\'') {
+                return new Literal(inner.replace("\\'", "'").replace("\\\\", "\\"), false);
+            }
+            return new Literal(inner, inner.indexOf('$') >= 0);
+        }
+        if (type.equals("binary_expression")) {
+            String joined = concatenation(node);
+            if (joined != null) {
+                return new Literal(joined, true);
+            }
+        }
+        return new Literal(raw.strip(), true);
+    }
+
+    private String concatenation(TSNode node) {
+        TSNode operator = field(node, "operator");
+        TSNode left = field(node, "left");
+        TSNode right = field(node, "right");
+        if (operator == null || left == null || right == null || !text(operator).equals(".")) {
+            return null;
+        }
+        return concatPart(left) + concatPart(right);
+    }
+
+    private String concatPart(TSNode node) {
+        if (node.getType().equals("binary_expression")) {
+            String nested = concatenation(node);
+            if (nested != null) {
+                return nested;
+            }
+        }
+        Literal literal = literal(node);
+        return node.getType().contains("string") || !literal.dynamic() ? literal.value() : "{" + literal.value() + "}";
+    }
+
+    private Integer integer(TSNode node) {
+        try {
+            return Integer.valueOf(text(node).strip());
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /** Returns {owner, name} of a callback argument. */
+    private String[] target(TSNode node, int pos) {
+        String type = node.getType();
+        if (type.contains("anonymous_function") || type.equals("arrow_function")) {
+            return new String[]{null, "{closure}"};
+        }
+        if (type.equals("array_creation_expression")) {
+            List<TSNode> items = new ArrayList<>();
+            for (int i = 0, n = node.getNamedChildCount(); i < n; i++) {
+                TSNode element = node.getNamedChild(i);
+                if (element.getType().equals("array_element_initializer") && element.getNamedChildCount() > 0) {
+                    items.add(element.getNamedChild(element.getNamedChildCount() - 1));
+                }
+            }
+            if (items.size() == 2) {
+                return new String[]{callbackOwner(items.get(0), pos), literal(items.get(1)).value()};
+            }
+        }
+        Literal literal = literal(node);
+        if (!literal.dynamic()) {
+            int sep = literal.value().indexOf("::");
+            if (sep > 0) {
+                return new String[]{absolute(literal.value().substring(0, sep)), literal.value().substring(sep + 2)};
+            }
+        }
+        String value = literal.value();
+        return new String[]{null, value.length() > 120 ? value.substring(0, 120) : value};
+    }
+
+    private String callbackOwner(TSNode node, int pos) {
+        String raw = text(node).strip();
+        String lower = raw.toLowerCase(Locale.ROOT);
+        if (lower.equals("$this") || lower.equals("self::class") || lower.equals("static::class")) {
+            TypeScope type = enclosingType(pos);
+            return type == null ? null : type.fqn();
+        }
+        if (lower.endsWith("::class")) {
+            return resolveClass(raw.substring(0, raw.length() - 7), pos).fqn();
+        }
+        Literal literal = literal(node);
+        return !literal.dynamic() && !literal.value().isEmpty() ? absolute(literal.value()) : null;
+    }
+
+    private static String absolute(String name) {
+        return name.startsWith("\\") ? name.substring(1) : name;
+    }
+
+    private int callerAt(int pos) {
+        int caller = -1;
+        int best = Integer.MAX_VALUE;
+        for (MemberScope scope : memberScopes) {
+            if (scope.start() <= pos && pos <= scope.end() && scope.end() - scope.start() < best) {
+                best = scope.end() - scope.start();
+                caller = scope.local();
+            }
+        }
+        return caller;
     }
 
     private void readMemberCall(TSNode node) {

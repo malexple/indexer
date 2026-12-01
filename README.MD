@@ -8,7 +8,7 @@ Indexer is a console tool that walks a project directory, parses the sources int
 - **Publish it to an MCP server.** `mcp-sql-service` keeps the database on a server and exposes it over MCP (Streamable HTTP) to Perplexity or any other MCP client. After code changes you upload only a small patch.
 - **Host it for many users.** The same service can run in multi-user mode: a Telegram bot (`@mcp_sql_bot`) issues short-lived key pairs, every user gets isolated databases with limits, and a small website shows the public statistics.
 
-What the index contains: files with text, Java types and members (signatures and line numbers), calls and type dependencies, imports and annotations, `module-info.java`, Gradle modules and dependencies, flat keys from yml/yaml/json/properties/toml, full-text search (FTS5) and git metadata.
+What the index contains: files with text, Java and PHP types, members and functions (signatures and line numbers), calls and type dependencies, PHP hooks, imports and annotations, `module-info.java`, Gradle modules and dependencies, flat keys from yml/yaml/json/properties/toml, full-text search (FTS5) and git metadata.
 
 The tool only reads the project. It does not run project code, does not start builds and does not use the network (except the explicit `push` command). The only external process is `git`, if it is installed.
 
@@ -20,7 +20,7 @@ The tool only reads the project. It does not run project code, does not start bu
 | Gradle (to build) | 9.2 or newer (required by the Shadow plugin 9.6.1) |
 | git | optional; with it the file list matches `.gitignore` exactly |
 
-Platforms: build and run are verified on Windows. On Linux and macOS there are no native dependencies except `sqlite-jdbc` with bundled libraries, but the build has not been verified there yet.
+Platforms: build and run are verified on Windows. On Linux and macOS the native dependencies are `sqlite-jdbc` and the tree-sitter binding (PHP parsing) with their bundled libraries, but the build has not been verified there yet.
 
 ## Build
 
@@ -57,7 +57,7 @@ Both styles are supported: `-l=java` and `-l java`.
 | --- | --- | --- |
 | `-r`, `--root` | current directory | project root |
 | `-o`, `--out` | `<root>/.index/index.db` | database path |
-| `-l`, `--lang` | `java` | comma-separated languages with AST parsing: `java` (implemented); `javascript`, `zig`, `kotlin` are not implemented yet and are ignored with a warning |
+| `-l`, `--lang` | `java` | comma-separated languages with AST parsing: `java` and `php` (implemented); `javascript`, `zig`, `kotlin` are not implemented yet and are ignored with a warning |
 | `--include-ext` | empty | extra extensions stored as text and included in FTS (no leading dot) |
 | `--exclude` | empty | extra gitignore-like exclusions, comma-separated |
 | `--max-file-kb` | `500` | larger files are skipped (`SKIP_SIZE` record in `index_errors`) |
@@ -141,6 +141,24 @@ A relevance filter is on for speed: a call is resolved only if a method with tha
 
 Measured on a JavaFX project of 502 files (539 types, 23 thousand calls): full run 17–27 s, `--no-resolve` about 9–13 s, database 10.3 MB, 5.7 MB with `--no-source`.
 
+## PHP and WordPress
+
+Add `php` to `--lang` to index `.php` and `.phtml` files with tree-sitter. The index gets classes, interfaces, traits and enums (`types`, with `extends`, `implements` and `USES_TRAIT` in `type_relations`), methods, properties and constants (`members`), functions outside classes (`members` with `type_id IS NULL`; the qualified name is in `members.fqn`), `use` imports, calls and type dependencies. `find_type` also finds functions, and `read_source` reads a function by its name.
+
+Calls are matched by names only: `$this->`, `self::`, `static::` and `parent::` get the class as owner, `Foo::bar()` and `new Foo` are resolved through the namespace and the `use` imports, and a call on another variable (`$obj->run()`) keeps only the method name, because PHP code has no static types to resolve it with.
+
+```bash
+java -jar Indexer.jar -r . -l=php --stats --exclude "vendor/,node_modules/"
+```
+
+A WordPress development checkout of 4681 files was indexed in about 40 seconds on a development machine into a database of about 117 MB (tests included; most of the size is `files` and `calls`).
+
+### Hooks and framework API (`api_calls`)
+
+Calls of known framework functions are also stored in `api_calls`: `add_action` and `add_filter` (role `REGISTER`), `remove_action` and `remove_filter` (`REMOVE`), `do_action` and `apply_filters` with their `_ref_array` and `_deprecated` forms (`TRIGGER`), shortcodes, `register_rest_route`, `register_post_type`, `register_taxonomy` and `register_block_type`. A row has the hook `name`, the callback (`target` and `target_owner`; `{closure}` for closures), the literal `priority` (10 when omitted), the calling member and the line. A name built at run time keeps `{$var}` placeholders and has `is_dynamic = 1`; search for it with a wildcard (`save_post*`). The MCP tool `api_calls` answers "who handles and who fires this hook" with totals for main code and tests.
+
+The list of functions is the bundled `php-api.csv` (`function,api,role,nameArgs,targetArg,priorityArg`). To add your own, put lines of the same format into a file and set the environment variable `INDEXER_PHP_API_FILE` to its path; invalid lines are skipped with a warning.
+
 ## Schema overview
 
 | Table | Content |
@@ -154,6 +172,7 @@ Measured on a JavaFX project of 502 files (539 types, 23 thousand calls): full r
 | `java_modules`, `module_directives` | `module-info.java` |
 | `gradle_modules`, `gradle_deps` | Gradle modules and dependencies (`PROJECT` / `EXTERNAL`) |
 | `config_entries` | flat keys such as `contributions.actions[0].id` |
+| `api_calls` | PHP hooks, shortcodes and routes: registrations and triggers with callbacks (see PHP and WordPress) |
 | `code_fts` | FTS5 over `files` (path and text) |
 | `index_errors` | everything that could not be processed |
 
@@ -247,7 +266,8 @@ MCP tools (all read-only):
 | `read_source` | Source of a type or of members by signature prefix |
 | `read_lines` | Lines `from..to` of a file (up to 400 per call) |
 | `search` | Full-text search over indexed text files |
-| `callers` | Where a method is called |
+| `callers` | Where a method or function is called; totals for main code and tests, `scope` = `main`, `tests` or `all` |
+| `api_calls` | PHP hooks and framework API: who registers (`add_action`, `add_filter`) and who fires (`do_action`, `apply_filters`) a hook, shortcodes, REST routes; `*` is a wildcard in the name |
 | `sql` | One read-only SELECT/WITH on the index |
 
 The service reads its settings from environment variables:
@@ -504,9 +524,9 @@ curl -X POST http://localhost:8080/internal/keys \
 
 Tests (JUnit 5, AssertJ, `@TempDir`): `gradlew test`. They cover Java parsing (types, members, signatures, line numbers), calls and resolve, `module-info`, Gradle, configs, `.gitignore`, size limits and binary files, syntax errors, incremental mode, FTS consistency (`integrity-check` with `rank=1`), idempotence, absence of `-wal` and `-shm`, `foreign_key_check` and execution of all SQL blocks of `QUERIES.md`.
 
-Structure: `ru.mcs.indexer` (`IndexerMain`, `IndexerApp`), `cli` (picocli), `files` (file selection, `.gitignore`, git), `db` (SQLite, transactions, writing), `pipeline` (worker pool and a single writer), `lang` (registry and indexers: `java`, `gradle`, `config`).
+Structure: `ru.mcs.indexer` (`IndexerMain`, `IndexerApp`), `cli` (picocli), `files` (file selection, `.gitignore`, git), `db` (SQLite, transactions, writing), `pipeline` (worker pool and a single writer), `lang` (registry and indexers: `java`, `php`, `gradle`, `config`).
 
-A new language: a class implementing `LanguageIndexer` (the `index(FileContext, FileFacts)` method only collects rows into a buffer and must be thread-safe) and one registration line in `LanguageRegistry`. No other code needs to change.
+A new language: a class implementing `LanguageIndexer` (the `index(FileContext, FileFacts)` method only collects rows into a buffer and must be thread-safe) and one registration line in `LanguageRegistry`. No other code needs to change. A language that needs its own tables adds a `LanguageSchema` (DDL, wipe statements, statistics tables, a `QUERIES.md` fragment) to `LanguageSchemas.ALL`; `php` does so for `api_calls`.
 
 ## Limitations
 
@@ -515,6 +535,8 @@ A new language: a class implementing `LanguageIndexer` (the `index(FileContext, 
 - Resolve does not see external JARs (by project design).
 - Inline TOML tables and arrays are stored as the raw value text.
 - The languages `javascript`, `zig` and `kotlin` are not implemented yet.
+- PHP: calls on variables and on results of other calls are not resolved to a class; `include` and `require` are not followed; hook callbacks that go through your own wrapper around `add_action` are recorded only if the wrapper is added to `php-api.csv`.
+- PHP hook names built at run time are stored as text with `{$var}` placeholders.
 - The MCP service is read-only for clients: it cannot modify your code.
 
 ## License

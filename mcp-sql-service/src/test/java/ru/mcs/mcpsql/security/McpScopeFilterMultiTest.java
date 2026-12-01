@@ -117,6 +117,22 @@ class McpScopeFilterMultiTest {
     }
 
     @Test
+    void apiCallsFollowTheSameBindingRules() throws Exception {
+        Outcome own = post("/mcp/ws/demo", call("api_calls", "{\"name\":\"init\"}"), SEVEN);
+        JsonNode arguments = JSON.readTree(own.seenBody()).path("params").path("arguments");
+        assertThat(text(arguments.path("workspace"))).isEqualTo("7/ws");
+        assertThat(text(arguments.path("project"))).isEqualTo("demo");
+
+        Outcome other = post("/mcp/ws/demo", call("api_calls", "{\"name\":\"init\",\"project\":\"x\"}"), SEVEN);
+        assertThat(other.seen()).isNull();
+        assertThat(other.response().getContentAsString()).contains("bound to project 'demo'");
+
+        Outcome foreign = post("/mcp/ws/demo", call("api_calls", "{\"name\":\"init\"}"), EIGHT);
+        assertThat(foreign.seen()).isNull();
+        assertThat(foreign.response().getStatus()).isEqualTo(404);
+    }
+
+    @Test
     void withoutAPrincipalNothingGetsThrough() throws Exception {
         Outcome o = post("/mcp", call("index_info", "{}"), null);
 

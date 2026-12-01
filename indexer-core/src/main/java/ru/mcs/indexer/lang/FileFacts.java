@@ -49,6 +49,11 @@ public final class FileFacts {
     public record DepRow(int typeLocal, String toFqn, String depKind, boolean resolved) {
     }
 
+    /** A framework call such as add_action; callerLocal is a member index or -1; target is the callback. */
+    public record ApiCallRow(int callerLocal, String api, String role, String name, boolean dynamic,
+                             String target, String targetOwner, Integer priority, int line) {
+    }
+
     public record ModuleRow(String name, boolean open, int line) {
     }
 
@@ -76,6 +81,7 @@ public final class FileFacts {
     private final List<String> gradleIncludes = new ArrayList<>();
     private final List<GradleDepRow> gradleDeps = new ArrayList<>();
     private final List<ErrorRow> errors = new ArrayList<>();
+    private final List<ApiCallRow> apiCalls = new ArrayList<>();
     private ModuleRow javaModule;
     private String gradleRootName;
 
@@ -138,6 +144,10 @@ public final class FileFacts {
         this.gradleRootName = name;
     }
 
+    public void addApiCall(ApiCallRow row) {
+        apiCalls.add(row);
+    }
+
     public void addError(String stage, String message) {
         errors.add(new ErrorRow(stage, message));
     }
@@ -196,5 +206,9 @@ public final class FileFacts {
 
     public List<ErrorRow> errors() {
         return errors;
+    }
+
+    public List<ApiCallRow> apiCalls() {
+        return apiCalls;
     }
 }

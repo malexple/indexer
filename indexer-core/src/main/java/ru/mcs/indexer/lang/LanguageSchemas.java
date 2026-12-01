@@ -8,7 +8,7 @@ import java.util.function.Function;
 public final class LanguageSchemas {
 
     /** Every known contribution; languages add themselves here. */
-    public static final List<LanguageSchema> ALL = List.of();
+    public static final List<LanguageSchema> ALL = List.of(new ru.mcs.indexer.lang.php.PhpSchema());
 
     private static final String FILES_DELETE = "DELETE FROM files WHERE project_id = ?";
 

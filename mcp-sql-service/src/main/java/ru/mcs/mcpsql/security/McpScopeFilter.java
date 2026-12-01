@@ -45,7 +45,7 @@ public class McpScopeFilter extends OncePerRequestFilter {
 
     private static final Pattern PATH = Pattern.compile("^/mcp(?:/([^/]+)(?:/([^/]+))?)?/?$");
     private static final Set<String> PROJECT_TOOLS =
-            Set.of("find_type", "context", "read_source", "read_lines", "search", "callers");
+            Set.of("find_type", "context", "read_source", "read_lines", "search", "callers", "api_calls");
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final int MAX_BODY_BYTES = 1 << 20;
 

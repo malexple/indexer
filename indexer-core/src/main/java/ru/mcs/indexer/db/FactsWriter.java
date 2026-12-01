@@ -17,6 +17,7 @@ final class FactsWriter implements AutoCloseable {
     private final PreparedStatement insertImport;
     private final PreparedStatement insertCall;
     private final PreparedStatement insertDep;
+    private final PreparedStatement insertApi;
     private long nextTypeId;
     private long nextMemberId;
 
@@ -36,6 +37,8 @@ final class FactsWriter implements AutoCloseable {
                 + "callee_owner_fqn, callee_signature, resolved, line, callee_fqn) VALUES (?,?,?,?,?,?,?,?,?)");
         insertDep = c.prepareStatement("INSERT INTO type_deps(file_id, from_type_id, to_fqn, dep_kind, resolved) "
                 + "VALUES (?,?,?,?,?)");
+        insertApi = c.prepareStatement("INSERT INTO api_calls(file_id, caller_member_id, api, role, name, "
+                + "is_dynamic, target, target_owner, priority, line) VALUES (?,?,?,?,?,?,?,?,?,?)");
         nextTypeId = db.queryLong("SELECT COALESCE(MAX(id), 0) + 1 FROM types");
         nextMemberId = db.queryLong("SELECT COALESCE(MAX(id), 0) + 1 FROM members");
     }
@@ -150,6 +153,29 @@ final class FactsWriter implements AutoCloseable {
         }
         insertCall.executeBatch();
 
+        for (FileFacts.ApiCallRow a : facts.apiCalls()) {
+            insertApi.setLong(1, fileId);
+            if (a.callerLocal() < 0) {
+                insertApi.setNull(2, Types.INTEGER);
+            } else {
+                insertApi.setLong(2, memberIds[a.callerLocal()]);
+            }
+            insertApi.setString(3, a.api());
+            insertApi.setString(4, a.role());
+            insertApi.setString(5, a.name());
+            insertApi.setInt(6, a.dynamic() ? 1 : 0);
+            setNullable(insertApi, 7, a.target());
+            setNullable(insertApi, 8, a.targetOwner());
+            if (a.priority() == null) {
+                insertApi.setNull(9, Types.INTEGER);
+            } else {
+                insertApi.setInt(9, a.priority());
+            }
+            insertApi.setInt(10, a.line());
+            insertApi.addBatch();
+        }
+        insertApi.executeBatch();
+
         for (FileFacts.DepRow dep : facts.deps()) {
             insertDep.setLong(1, fileId);
             if (dep.typeLocal() < 0) {
@@ -175,7 +201,7 @@ final class FactsWriter implements AutoCloseable {
 
     @Override
     public void close() throws SQLException {
-        for (PreparedStatement ps : new PreparedStatement[]{insertType, insertMember, insertRelation,
+        for (PreparedStatement ps : new PreparedStatement[]{insertApi, insertType, insertMember, insertRelation,
                 insertAnnotation, insertImport, insertCall, insertDep}) {
             ps.close();
         }

@@ -87,6 +87,19 @@ public class IndexTools {
         return queries.callers(name, ownerFqn, scope, project, workspace);
     }
 
+    @McpTool(name = "api_calls", annotations = @McpTool.McpAnnotations(readOnlyHint = true, destructiveHint = false, idempotentHint = true, openWorldHint = false), description = "Framework registrations and triggers found in PHP code, e.g. WordPress hooks: who handles a hook "
+            + "(add_action, add_filter), who fires it (do_action, apply_filters), shortcodes, REST routes. The answer starts with totals "
+            + "per role for main code and tests; rows give the handler, priority, file, line and the calling member.")
+    public String apiCalls(
+            @McpToolParam(description = "Hook, shortcode or route name; * is a wildcard, e.g. save_post* or wp_ajax_*.", required = true) String name,
+            @McpToolParam(description = "wp.action, wp.filter, wp.shortcode, wp.rest, wp.post_type, wp.taxonomy or wp.block (action and filter also work); optional.", required = false) String api,
+            @McpToolParam(description = "REGISTER (handlers), TRIGGER (do_action, apply_filters) or REMOVE; optional.", required = false) String role,
+            @McpToolParam(description = "main, tests or all (default all).", required = false) String scope,
+            @McpToolParam(description = PROJECT, required = false) String project,
+            @McpToolParam(description = WORKSPACE, required = false) String workspace) {
+        return queries.apiCalls(name, api, role, scope, project, workspace);
+    }
+
     @McpTool(name = "sql", annotations = @McpTool.McpAnnotations(readOnlyHint = true, destructiveHint = false, idempotentHint = true, openWorldHint = false), description = "Escape hatch: one read-only SELECT/WITH statement on the index "
             + "(see index_info with includeSchema=true). Output is tab-separated and cut at a size limit; prefer the other tools.")
     public String sql(

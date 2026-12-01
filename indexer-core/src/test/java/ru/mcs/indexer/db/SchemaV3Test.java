@@ -18,7 +18,7 @@ class SchemaV3Test {
     void membersAndDepsMayLiveOutsideAnyType() throws Exception {
         try (Db db = Db.open(tmp.resolve("v3.db"))) {
             db.useProject("p");
-            assertThat(db.getGlobalMeta("schema_version")).isEqualTo("3");
+            assertThat(db.getGlobalMeta("schema_version")).isEqualTo(String.valueOf(Schema.VERSION));
             assertThat(db.queryLong("SELECT \"notnull\" FROM pragma_table_info('members') WHERE name = 'type_id'")).isZero();
             assertThat(db.queryLong("SELECT \"notnull\" FROM pragma_table_info('type_deps') WHERE name = 'from_type_id'")).isZero();
             assertThat(db.queryLong("SELECT COUNT(*) FROM pragma_table_info('members') WHERE name = 'fqn'")).isEqualTo(1);

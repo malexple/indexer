@@ -1,0 +1,20 @@
+# Known framework functions: function,api,role,nameArgs,targetArg,priorityArg
+# role: REGISTER, TRIGGER or REMOVE; nameArgs: argument indexes of the name (0+1 joins two with a slash);
+# targetArg: index of the callback or -1; priorityArg: index of the priority or -1.
+# Add your own lines in a file named by the INDEXER_PHP_API_FILE environment variable.
+add_action,wp.action,REGISTER,0,1,2
+add_filter,wp.filter,REGISTER,0,1,2
+remove_action,wp.action,REMOVE,0,1,2
+remove_filter,wp.filter,REMOVE,0,1,2
+do_action,wp.action,TRIGGER,0,-1,-1
+do_action_ref_array,wp.action,TRIGGER,0,-1,-1
+do_action_deprecated,wp.action,TRIGGER,0,-1,-1
+apply_filters,wp.filter,TRIGGER,0,-1,-1
+apply_filters_ref_array,wp.filter,TRIGGER,0,-1,-1
+apply_filters_deprecated,wp.filter,TRIGGER,0,-1,-1
+add_shortcode,wp.shortcode,REGISTER,0,1,-1
+remove_shortcode,wp.shortcode,REMOVE,0,-1,-1
+register_rest_route,wp.rest,REGISTER,0+1,-1,-1
+register_post_type,wp.post_type,REGISTER,0,-1,-1
+register_taxonomy,wp.taxonomy,REGISTER,0,-1,-1
+register_block_type,wp.block,REGISTER,0,-1,-1

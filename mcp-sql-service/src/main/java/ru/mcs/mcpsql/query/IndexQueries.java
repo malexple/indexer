@@ -13,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /** All read-only questions the MCP tools can ask of an index; every method returns a compact text answer. */
@@ -26,7 +27,7 @@ public class IndexQueries {
             notes: types, members, calls, type_deps reach their project through files.project_id; members.type_id is NULL \
             for namespace-level functions and constants (their qualified name is in members.fqn); line numbers refer to \
             files.content with \\n endings; code_fts text must be wrapped in double quotes; resolved=0 means a best-effort \
-            name; PHP namespaces are separated by a backslash.""";
+            name; PHP namespaces are separated by a backslash; api_calls lists PHP framework hooks, shortcodes and routes (see the api_calls tool).""";
 
     private static final Pattern JDK_PREFIX = Pattern.compile("\\bjava\\.(?:lang|util|io|sql|time|nio\\.file)\\.(?=[A-Z])");
 
@@ -323,6 +324,64 @@ public class IndexQueries {
                 try (ResultSet rs = ps.executeQuery()) {
                     if (Jdbc.table(rs, b, 100) == 0) {
                         b.line("no calls in scope '" + mode + "'");
+                    }
+                }
+            }
+        });
+    }
+
+    public String apiCalls(String name, String api, String role, String scope, String project, String workspace) {
+        String mode = scope == null || scope.isBlank() ? "all" : scope.strip().toLowerCase(Locale.ROOT);
+        if (!mode.equals("all") && !mode.equals("main") && !mode.equals("tests")) {
+            throw new IllegalArgumentException("scope must be main, tests or all");
+        }
+        String roleFilter = blankToNull(role) == null ? null : role.strip().toUpperCase(Locale.ROOT);
+        if (roleFilter != null && !Set.of("REGISTER", "TRIGGER", "REMOVE").contains(roleFilter)) {
+            throw new IllegalArgumentException("role must be REGISTER, TRIGGER or REMOVE");
+        }
+        String apiArg = blankToNull(api) == null ? null : api.strip().toLowerCase(Locale.ROOT);
+        String apiFilter = apiArg == null || apiArg.indexOf('.') >= 0 ? apiArg : "wp." + apiArg;
+        String raw = name.strip();
+        boolean wildcard = raw.indexOf('*') >= 0;
+        String nameCondition = wildcard ? "a.name LIKE ? ESCAPE '\\'" : "a.name = ?";
+        String nameParam = wildcard ? escapeLike(raw).replace("*", "%") : raw;
+        return run(workspace, (ws, c, b) -> {
+            long[] present = {0};
+            Jdbc.query(c, "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'api_calls'", rs -> {
+                present[0] = rs.getLong(1);
+                return true;
+            });
+            if (present[0] == 0) {
+                b.line("this index has no api_calls table (older schema); index again with the current CLI");
+                return;
+            }
+            String where = "(" + nameCondition + ") AND (? IS NULL OR a.api = ?) AND (? IS NULL OR a.role = ?) "
+                    + "AND (? IS NULL OR f.project_id = ?)";
+            Object[] params = {nameParam, apiFilter, apiFilter, roleFilter, roleFilter, project, project};
+            List<String> totals = new ArrayList<>();
+            Jdbc.query(c, "SELECT a.role, COALESCE(SUM(f.kind <> 'SOURCE_TEST'), 0), COALESCE(SUM(f.kind = 'SOURCE_TEST'), 0) "
+                    + "FROM api_calls a JOIN files f ON f.id = a.file_id WHERE " + where + " GROUP BY a.role ORDER BY a.role", rs -> {
+                totals.add(rs.getString(1) + ": " + rs.getLong(2) + " in main code, " + rs.getLong(3) + " in tests");
+                return true;
+            }, params);
+            if (totals.isEmpty()) {
+                b.line("no api calls match '" + name + "'");
+                return;
+            }
+            b.line("api_calls: " + String.join("; ", totals) + " (scope=" + mode + ", main code first, at most 100 rows)");
+            String filter = mode.equals("main") ? " AND f.kind <> 'SOURCE_TEST'"
+                    : mode.equals("tests") ? " AND f.kind = 'SOURCE_TEST'" : "";
+            try (PreparedStatement ps = c.prepareStatement("SELECT f.project_id AS project, a.api, a.role, a.name, "
+                    + "COALESCE(a.target_owner || '::', '') || COALESCE(a.target, '') AS handler, a.priority, f.path, a.line, "
+                    + "COALESCE(ct.fqn || '::', '') || COALESCE(cm.name, '') AS caller "
+                    + "FROM api_calls a JOIN files f ON f.id = a.file_id "
+                    + "LEFT JOIN members cm ON cm.id = a.caller_member_id LEFT JOIN types ct ON ct.id = cm.type_id "
+                    + "WHERE " + where + filter
+                    + " ORDER BY (f.kind = 'SOURCE_TEST'), a.name, a.role, f.project_id, f.path, a.line LIMIT 100")) {
+                Jdbc.bind(ps, params);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (Jdbc.table(rs, b, 100) == 0) {
+                        b.line("no api calls in scope '" + mode + "'");
                     }
                 }
             }

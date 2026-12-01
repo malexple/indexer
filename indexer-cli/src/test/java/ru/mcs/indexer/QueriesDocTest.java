@@ -2,6 +2,7 @@ package ru.mcs.indexer;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import ru.mcs.indexer.lang.LanguageSchemas;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -30,6 +31,12 @@ class QueriesDocTest {
             assertThat(in).as("QUERIES.md must be bundled as a resource").isNotNull();
             return new String(in.readAllBytes(), StandardCharsets.UTF_8).replace("\r\n", "\n");
         }
+    }
+
+    /** The bundled document plus the contributions of the languages: what is copied next to the database. */
+    private static String expectedCopy() throws IOException {
+        String extra = LanguageSchemas.queriesFragments();
+        return extra.isEmpty() ? document() : document() + "\n" + extra;
     }
 
     private void createProject() throws IOException {
@@ -63,7 +70,7 @@ class QueriesDocTest {
         int code = ru.mcs.indexer.IndexerMain.run(new String[]{"-r", tmp.toString(), "-l=java", "--no-resolve"});
         assertThat(code).isZero();
 
-        Matcher blocks = Pattern.compile("(?s)```sql\n(.*?)```").matcher(document());
+        Matcher blocks = Pattern.compile("(?s)```sql\n(.*?)```").matcher(expectedCopy());
         int executed = 0;
         try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + tmp.resolve(".index/index.db"))) {
             while (blocks.find()) {
@@ -93,7 +100,7 @@ class QueriesDocTest {
         ru.mcs.indexer.IndexerMain.run(new String[]{"-r", tmp.toString(), "-l=java", "--no-resolve"});
         Path copy = tmp.resolve(".index/QUERIES.md");
         assertThat(copy).exists();
-        assertThat(Files.readString(copy).replace("\r\n", "\n")).isEqualTo(document());
+        assertThat(Files.readString(copy).replace("\r\n", "\n")).isEqualTo(expectedCopy());
 
         long before = Files.getLastModifiedTime(copy).toMillis();
         ru.mcs.indexer.IndexerMain.run(new String[]{"-r", tmp.toString(), "-l=java", "--no-resolve"});
