@@ -72,3 +72,20 @@ docker compose up -d
 - Ключи пользователей хранятся только в виде хешей, показать их повторно нельзя.
 - Если нужно срочно отключить пользователя, закройте доступ сбросом через бота. Блокировка отдельного пользователя пока выполняется вручную: `banned = 1` в таблице `users` файла `user.db`.
 - Проверьте, что `docker compose ps` показывает опубликованными только порты Caddy.
+
+## 8. Каталог MCP Registry
+
+Запись о сервере лежит в `server.json` в корне репозитория, а публикуется в официальный реестр `registry.modelcontextprotocol.io`. Адрес `static.modelcontextprotocol.io` в поле `$schema` только раздаёт JSON-схему.
+
+1. Версии в `gradle.properties` и `server.json` должны быть одинаковыми. Одну версию в реестр можно отправить один раз, поэтому для повторной публикации поднимайте номер.
+2. Установите `mcp-publisher` (релизы: https://github.com/modelcontextprotocol/registry/releases) и добавьте его в `PATH`.
+3. Проверьте и опубликуйте. Для имени `io.github.malexple/*` нужен вход через GitHub:
+
+```powershell
+.\scripts\publish-registry.ps1 -DryRun
+.\scripts\publish-registry.ps1 -Login
+```
+
+(Linux и macOS: `scripts/publish-registry.sh --dry-run`, затем `scripts/publish-registry.sh --login`; перед первым запуском `chmod +x scripts/publish-registry.sh`.)
+
+4. Проверка: `curl "https://registry.modelcontextprotocol.io/v0/servers?search=io.github.malexple/mcp-sql"`.
