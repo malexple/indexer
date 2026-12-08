@@ -39,30 +39,68 @@ class BotHandlerTest {
     private static final class FakeService implements ServiceClient {
         final List<String> calls = new ArrayList<>();
         ServiceException failure;
-        Me me = new Me(true, true, "1d", "2026-11-28T10:00:00Z",
-                List.of(new WorkspaceView("indexer", 2, List.of("indexer"), 5 * 1048576L)),
+        String lang = "en";
+        Account account = new Account(true, new KeyView("1d", "2026-11-28T10:00:00Z"), null, 24,
+                List.of(new WorkspaceItem("indexer", 2, List.of("indexer"), 5 * 1048576L, "2026-11-28T10:00:00Z")),
                 new Usage(1, 2, 3 * 1048576L, 40, 1),
                 new Limits(10, 300 * 1048576L, 30, 5000, 5, 3, 20 * 1048576L));
 
         @Override
-        public IssuedKeys issueKeys(long tgId, String ttl) throws ServiceException {
-            calls.add("issue " + tgId + " " + ttl);
+        public IssuedKeys issueKeys(long tgId, String ttl) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Me me(long tgId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public IssuedKey issueKey(long tgId, String scope, String ttl) throws ServiceException {
+            calls.add("issue " + tgId + " " + scope + " " + ttl);
             if (failure != null) {
                 throw failure;
             }
-            return new IssuedKeys("mcp_r_READ", "mcp_w_WRITE", "mcp_s_STATS", ttl, "2026-11-28T10:00:00Z");
+            return new IssuedKey("read".equals(scope) ? "mcp_r_READ" : "mcp_w_WRITE", ttl, "2026-11-28T10:00:00Z");
+        }
+
+        @Override
+        public String extendRead(long tgId) throws ServiceException {
+            calls.add("extend " + tgId);
+            if (failure != null) {
+                throw failure;
+            }
+            return "2026-12-05T10:00:00Z";
+        }
+
+        @Override
+        public Account account(long tgId) {
+            calls.add("account " + tgId);
+            return account;
+        }
+
+        @Override
+        public String language(long tgId) {
+            return lang;
+        }
+
+        @Override
+        public void setLanguage(long tgId, String newLang) {
+            calls.add("lang " + tgId + " " + newLang);
+        }
+
+        @Override
+        public void deleteWorkspace(long tgId, String name) throws ServiceException {
+            calls.add("delete " + tgId + " " + name);
+            if (failure != null) {
+                throw failure;
+            }
         }
 
         @Override
         public ResetResult reset(long tgId) {
             calls.add("reset " + tgId);
             return new ResetResult(true, 2);
-        }
-
-        @Override
-        public Me me(long tgId) {
-            calls.add("me " + tgId);
-            return me;
         }
 
         @Override
@@ -98,14 +136,18 @@ class BotHandlerTest {
         return api.sent.get(api.sent.size() - 1);
     }
 
+    private static List<String> buttons(Sent sent) {
+        return sent.keyboard().stream().flatMap(List::stream).map(TelegramApi.Button::data).toList();
+    }
+
     @Test
     void startShowsTheMenu() {
         handler.handle(text(42, "/start"));
 
         assertThat(last().chat()).isEqualTo(42);
         assertThat(last().html()).contains("mcp-sql");
-        assertThat(last().keyboard().stream().flatMap(List::stream).map(TelegramApi.Button::data))
-                .contains("keys", "me", "stats", "help", "reset");
+        assertThat(buttons(last())).contains("key:read", "key:write", "extend", "me", "delete", "lang", "stats",
+                "help", "reset");
     }
 
     @Test
@@ -113,7 +155,7 @@ class BotHandlerTest {
         handler.handle(text(42, "/stats@mcp_sql_bot"));
 
         assertThat(service.calls).containsExactly("stats");
-        assertThat(last().html()).contains("Зарегистрировано: 7");
+        assertThat(last().html()).contains("Registered: 7");
     }
 
     @Test
@@ -124,49 +166,102 @@ class BotHandlerTest {
     }
 
     @Test
-    void keysAreIssuedForTheChosenTtlAndShownOnce() {
-        handler.handle(press(42, "keys"));
+    void aReadKeyIsIssuedForTheChosenTtlAndShownOnce() {
+        handler.handle(press(42, "key:read"));
         assertThat(last().keyboard().get(0)).extracting(TelegramApi.Button::data)
-                .containsExactly("issue:5h", "issue:1d", "issue:7d");
+                .containsExactly("issue:read:5h", "issue:read:1d", "issue:read:7d");
 
-        handler.handle(press(42, "issue:1d"));
+        handler.handle(press(42, "issue:read:1d"));
 
-        assertThat(service.calls).containsExactly("issue 42 1d");
-        assertThat(last().html()).contains("<code>mcp_w_WRITE</code>", "<code>mcp_r_READ</code>",
-                "https://mcp.example.org/mcp/ИМЯ_БАЗЫ", "2026-11-28 10:00 UTC");
-        assertThat(api.answered).contains("cb-keys", "cb-issue:1d");
+        assertThat(service.calls).containsExactly("issue 42 read 1d");
+        assertThat(last().html()).contains("<code>mcp_r_READ</code>", "https://mcp.example.org/mcp/DATABASE_NAME",
+                "2026-11-28 10:00 UTC");
+        assertThat(api.answered).contains("cb-key:read", "cb-issue:read:1d");
     }
 
     @Test
-    void anUnknownTtlIsNotSentToTheServer() {
-        handler.handle(press(42, "issue:99y"));
+    void aWriteKeyHasItsOwnMenuAndMessage() {
+        handler.handle(text(42, "/writekey"));
+        assertThat(last().keyboard().get(0)).extracting(TelegramApi.Button::data)
+                .containsExactly("issue:write:5h", "issue:write:1d", "issue:write:7d");
+
+        handler.handle(press(42, "issue:write:7d"));
+
+        assertThat(service.calls).containsExactly("issue 42 write 7d");
+        assertThat(last().html()).contains("<code>mcp_w_WRITE</code>", "cannot be extended");
+    }
+
+    @Test
+    void anUnknownScopeOrTtlIsNotSentToTheServer() {
+        handler.handle(press(42, "issue:read:99y"));
+        handler.handle(press(42, "issue:admin:1d"));
+        handler.handle(press(42, "issue:read"));
 
         assertThat(service.calls).isEmpty();
-        assertThat(last().html()).contains("Не понял");
+        assertThat(last().html()).contains("did not understand");
     }
 
     @Test
     void refusalsAreExplained() {
         service.failure = new ServiceException(429, "KEY_ISSUE_LIMIT", "limit");
-        handler.handle(press(42, "issue:1d"));
-        assertThat(last().html()).contains("Лимит выдач").contains("Удалить всё");
+        handler.handle(press(42, "issue:read:1d"));
+        assertThat(last().html()).contains("limit of key issues").contains("Delete everything");
 
         service.failure = new ServiceException(503, "CAPACITY", "full");
-        handler.handle(press(42, "issue:1d"));
-        assertThat(last().html()).contains("заполнен");
+        handler.handle(press(42, "issue:read:1d"));
+        assertThat(last().html()).contains("server is full");
 
         service.failure = new ServiceException(0, "UNAVAILABLE", "connection refused");
-        handler.handle(press(42, "issue:1d"));
-        assertThat(last().html()).contains("временно недоступен").doesNotContain("refused");
+        handler.handle(press(42, "issue:read:1d"));
+        assertThat(last().html()).contains("temporarily unavailable").doesNotContain("refused");
     }
 
     @Test
     void textFromTheServerIsEscaped() {
         service.failure = new ServiceException(400, "", "<script>alert(1)</script>");
 
-        handler.handle(press(42, "issue:1d"));
+        handler.handle(press(42, "issue:read:1d"));
 
         assertThat(last().html()).contains("&lt;script&gt;").doesNotContain("<script>");
+    }
+
+    @Test
+    void extendingKeepsTheKeyAndExplainsAMissingOne() {
+        handler.handle(press(42, "extend"));
+
+        assertThat(service.calls).containsExactly("extend 42");
+        assertThat(last().html()).contains("stays the same", "2026-12-05 10:00 UTC");
+
+        service.failure = new ServiceException(404, "NO_ACTIVE_KEY", "none");
+        handler.handle(text(42, "/extend"));
+
+        assertThat(last().html()).contains("no live read key");
+    }
+
+    @Test
+    void theLanguageCanBeChangedAndIsUsedStraightAway() {
+        handler.handle(text(42, "/lang"));
+        assertThat(buttons(last())).containsExactly("lang:en", "lang:ru");
+
+        handler.handle(press(42, "lang:ru"));
+        assertThat(service.calls).containsExactly("lang 42 ru");
+        assertThat(last().html()).contains("Язык: русский");
+
+        handler.handle(text(42, "/help"));
+        assertThat(last().html()).contains("Справка");
+
+        handler.handle(press(42, "lang:de"));
+        assertThat(service.calls).containsExactly("lang 42 ru");
+    }
+
+    @Test
+    void aRussianUserGetsRussianTexts() {
+        service.lang = "ru";
+
+        handler.handle(text(42, "/stats"));
+
+        assertThat(last().html()).contains("Зарегистрировано: 7");
+        assertThat(last().keyboard().get(0).get(0).text()).isEqualTo("Ключ записи");
     }
 
     @Test
@@ -178,27 +273,57 @@ class BotHandlerTest {
 
         handler.handle(press(42, "reset:no"));
         assertThat(service.calls).isEmpty();
+        assertThat(last().html()).contains("nothing was deleted");
 
         handler.handle(press(42, "reset:yes"));
         assertThat(service.calls).containsExactly("reset 42");
-        assertThat(last().html()).contains("файлов: 2");
+        assertThat(last().html()).contains("files: 2");
     }
 
     @Test
-    void myDataShowsBasesAndUsage() {
+    void oneDatabaseIsDeletedOnlyAfterAConfirmation() {
+        handler.handle(text(42, "/delete"));
+        assertThat(buttons(last())).contains("wsdel:indexer");
+
+        handler.handle(press(42, "wsdel:indexer"));
+        assertThat(last().html()).contains("Delete the database", "<code>indexer</code>");
+        assertThat(buttons(last())).contains("wsdel:yes:indexer");
+        assertThat(service.calls).containsExactly("account 42");
+
+        handler.handle(press(42, "wsdel:yes:indexer"));
+        assertThat(service.calls).containsExactly("account 42", "delete 42 indexer");
+        assertThat(last().html()).contains("<code>indexer</code> is deleted");
+
+        service.failure = new ServiceException(404, "NOT_FOUND", "gone");
+        handler.handle(press(42, "wsdel:yes:indexer"));
+        assertThat(last().html()).contains("no longer exists");
+    }
+
+    @Test
+    void withoutDatabasesTheDeleteListSaysSo() {
+        service.account = new ServiceClient.Account(false, null, null, 0, List.of(), null, null);
+
+        handler.handle(text(42, "/delete"));
+
+        assertThat(last().html()).contains("no databases");
+    }
+
+    @Test
+    void myDataShowsKeysDatabasesAndUsage() {
         handler.handle(press(42, "me"));
 
-        assertThat(last().html()).contains("<code>indexer</code>", "5.0 МБ", "Запросы MCP: 40 из 5000",
-                "Выдачи ключей: 1 из 5", "Объём записи: 3.0 из 300.0 МБ");
+        assertThat(last().html()).contains("Read: 1d, valid until 2026-11-28 10:00 UTC", "Write: none",
+                "<code>indexer</code>", "5.0 MB", "deleted 2026-11-28 10:00 UTC", "24 h",
+                "MCP requests: 40 of 5000", "Key issues: 1 of 5", "Write volume: 3.0 MB of 300.0 MB");
     }
 
     @Test
     void myDataWithoutKeysSaysSo() {
-        service.me = new ServiceClient.Me(false, false, "", "", List.of(), null, null);
+        service.account = new ServiceClient.Account(false, null, null, 0, List.of(), null, null);
 
         handler.handle(press(42, "me"));
 
-        assertThat(last().html()).contains("Активных ключей нет");
+        assertThat(last().html()).contains("no keys or databases");
     }
 
     @Test
