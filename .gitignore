@@ -44,3 +44,5 @@ bin/
 .gradle/
 .idea/
 .index/
+.local-https/
+data-local/

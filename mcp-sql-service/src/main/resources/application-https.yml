@@ -1,0 +1,11 @@
+# Local run over HTTPS without Docker:
+#   java -jar app.jar --spring.profiles.active=https
+# The keystore and its password come from the environment (see scripts/run-local-https.ps1).
+server:
+  port: ${MCPSQL_PORT:8443}
+  address: ${MCPSQL_BIND:127.0.0.1}
+  ssl:
+    enabled: true
+    key-store: ${MCPSQL_SSL_KEYSTORE}
+    key-store-password: ${MCPSQL_SSL_KEYSTORE_PASSWORD}
+    key-store-type: PKCS12

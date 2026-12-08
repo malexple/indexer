@@ -14,6 +14,10 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.GeneralSecurityException;
+import java.security.KeyStore;
+import java.security.cert.Certificate;
+import java.security.cert.CertificateFactory;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
@@ -22,6 +26,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import java.util.zip.GZIPOutputStream;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.TrustManagerFactory;
 
 @Command(name = "push", mixinStandardHelpOptions = true, sortOptions = false,
         description = "Uploads a database (--db) or the patches that continue the server's seq (--patch-dir) "
@@ -49,6 +55,11 @@ public final class PushCommand implements Callable<Integer> {
             description = "Upload, in order, the patch-<from>-<to> files that continue the server's seq.")
     private Path patchDir;
 
+    @Option(names = "--cacert", paramLabel = "FILE",
+            description = "PEM file with the server certificate or its CA; with it only these certificates are trusted "
+                    + "(for a self-signed local server).")
+    private Path cacert;
+
     @Override
     public Integer call() {
         Log log = new Log(false);
@@ -63,7 +74,7 @@ public final class PushCommand implements Callable<Integer> {
         try {
             String base = server.endsWith("/") ? server.substring(0, server.length() - 1) : server;
             String api = base + "/api/workspaces/" + workspace;
-            HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
+            HttpClient client = httpClient();
             return db != null ? pushDatabase(client, api, log) : pushPatches(client, api, log);
         } catch (IllegalArgumentException e) {
             log.error("bad argument: " + e.getMessage());
@@ -76,6 +87,31 @@ public final class PushCommand implements Callable<Integer> {
             log.error("push interrupted");
             return 2;
         }
+    }
+
+    private HttpClient httpClient() throws IOException {
+        HttpClient.Builder builder = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15));
+        if (cacert != null) {
+            try (InputStream in = Files.newInputStream(cacert)) {
+                KeyStore store = KeyStore.getInstance(KeyStore.getDefaultType());
+                store.load(null, null);
+                int n = 0;
+                for (Certificate certificate : CertificateFactory.getInstance("X.509").generateCertificates(in)) {
+                    store.setCertificateEntry("cacert-" + n++, certificate);
+                }
+                if (n == 0) {
+                    throw new IllegalArgumentException("no certificate in " + cacert);
+                }
+                TrustManagerFactory factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+                factory.init(store);
+                SSLContext context = SSLContext.getInstance("TLS");
+                context.init(null, factory.getTrustManagers(), null);
+                builder.sslContext(context);
+            } catch (GeneralSecurityException e) {
+                throw new IllegalArgumentException("cannot use --cacert " + cacert + ": " + e.getMessage(), e);
+            }
+        }
+        return builder.build();
     }
 
     private int pushDatabase(HttpClient client, String api, Log log) throws IOException, InterruptedException {
