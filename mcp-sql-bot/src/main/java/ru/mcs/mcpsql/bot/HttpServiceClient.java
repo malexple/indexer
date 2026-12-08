@@ -82,6 +82,100 @@ public class HttpServiceClient implements ServiceClient {
                 pairs.path("5h").longValue(), pairs.path("1d").longValue(), pairs.path("7d").longValue());
     }
 
+    @Override
+    public IssuedKey issueKey(long tgId, String scope, String ttl) throws ServiceException {
+        if (!"read".equals(scope) && !"write".equals(scope)) {
+            throw new IllegalArgumentException("scope must be read or write");
+        }
+        ObjectNode body = json.createObjectNode();
+        body.put("tgId", tgId);
+        body.put("ttl", ttl);
+        JsonNode r = send("POST", "/internal/keys/" + scope, body);
+        return new IssuedKey(str(r.path("key")), str(r.path("ttl")), str(r.path("expiresAt")));
+    }
+
+    @Override
+    public String extendRead(long tgId) throws ServiceException {
+        ObjectNode body = json.createObjectNode();
+        body.put("tgId", tgId);
+        return str(send("POST", "/internal/keys/extend", body).path("expiresAt"));
+    }
+
+    @Override
+    public Account account(long tgId) throws ServiceException {
+        JsonNode r = send("GET", "/internal/me?tgId=" + tgId, null);
+        List<WorkspaceItem> items = new ArrayList<>();
+        for (JsonNode w : r.path("workspaces")) {
+            List<String> projects = new ArrayList<>();
+            for (JsonNode p : w.path("projects")) {
+                projects.add(str(p));
+            }
+            items.add(new WorkspaceItem(str(w.path("name")), w.path("seq").longValue(), projects,
+                    w.path("bytes").longValue(), str(w.path("deleteAt"))));
+        }
+        JsonNode u = r.path("usage");
+        JsonNode l = r.path("limits");
+        return new Account(r.path("registered").asBoolean(), keyView(r.path("read")), keyView(r.path("write")),
+                r.path("retentionHours").intValue(), items,
+                new Usage(u.path("uploads").longValue(), u.path("patches").longValue(),
+                        u.path("writeBytes").longValue(), u.path("requests").longValue(),
+                        u.path("keyIssues").longValue()),
+                new Limits(l.path("uploadsPerDay").longValue(), l.path("writeBytesPerDay").longValue(),
+                        l.path("patchIntervalSeconds").longValue(), l.path("requestsPerDay").longValue(),
+                        l.path("keyIssuesPerDay").longValue(), l.path("maxWorkspaces").longValue(),
+                        l.path("maxDbBytes").longValue()));
+    }
+
+    @Override
+    public List<Notice> notices() throws ServiceException {
+        JsonNode r = send("GET", "/internal/notices", null);
+        List<Notice> list = new ArrayList<>();
+        for (JsonNode n : r.path("notices")) {
+            list.add(new Notice(n.path("keyId").longValue(), n.path("tgId").longValue(), str(n.path("ttl")),
+                    str(n.path("expiresAt")), str(n.path("lang"))));
+        }
+        return list;
+    }
+
+    @Override
+    public void acknowledge(List<Long> keyIds) throws ServiceException {
+        if (keyIds.isEmpty()) {
+            return;
+        }
+        ObjectNode body = json.createObjectNode();
+        var ids = body.putArray("keyIds");
+        for (long id : keyIds) {
+            ids.add(id);
+        }
+        send("POST", "/internal/notices/ack", body);
+    }
+
+    @Override
+    public String language(long tgId) throws ServiceException {
+        return str(send("GET", "/internal/lang?tgId=" + tgId, null).path("lang"));
+    }
+
+    @Override
+    public void setLanguage(long tgId, String lang) throws ServiceException {
+        ObjectNode body = json.createObjectNode();
+        body.put("tgId", tgId);
+        body.put("lang", lang);
+        send("POST", "/internal/lang", body);
+    }
+
+    @Override
+    public void deleteWorkspace(long tgId, String name) throws ServiceException {
+        ObjectNode body = json.createObjectNode();
+        body.put("tgId", tgId);
+        body.put("name", name);
+        send("POST", "/internal/workspaces/delete", body);
+    }
+
+    private static KeyView keyView(JsonNode node) {
+        return node.isMissingNode() || node.isNull() ? null
+                : new KeyView(str(node.path("ttl")), str(node.path("expiresAt")));
+    }
+
     private JsonNode send(String method, String path, ObjectNode body) throws ServiceException {
         try {
             HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(base + path))

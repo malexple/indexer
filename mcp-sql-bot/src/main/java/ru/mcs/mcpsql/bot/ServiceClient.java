@@ -34,4 +34,56 @@ public interface ServiceClient {
     Me me(long tgId) throws ServiceException;
 
     Stats stats() throws ServiceException;
+
+    // ---- separate read and write keys, reminders, language, deleting one database ----
+
+    record IssuedKey(String key, String ttl, String expiresAt) {
+    }
+
+    record KeyView(String ttl, String expiresAt) {
+    }
+
+    record WorkspaceItem(String name, long seq, List<String> projects, long bytes, String deleteAt) {
+    }
+
+    record Account(boolean registered, KeyView read, KeyView write, int retentionHours,
+                   List<WorkspaceItem> workspaces, Usage usage, Limits limits) {
+    }
+
+    record Notice(long keyId, long tgId, String ttl, String expiresAt, String lang) {
+    }
+
+    /** scope is "read" or "write". */
+    default IssuedKey issueKey(long tgId, String scope, String ttl) throws ServiceException {
+        throw new UnsupportedOperationException("issueKey");
+    }
+
+    /** Extends the live read key; returns the new expiry. */
+    default String extendRead(long tgId) throws ServiceException {
+        throw new UnsupportedOperationException("extendRead");
+    }
+
+    default Account account(long tgId) throws ServiceException {
+        throw new UnsupportedOperationException("account");
+    }
+
+    default List<Notice> notices() throws ServiceException {
+        throw new UnsupportedOperationException("notices");
+    }
+
+    default void acknowledge(List<Long> keyIds) throws ServiceException {
+        throw new UnsupportedOperationException("acknowledge");
+    }
+
+    default String language(long tgId) throws ServiceException {
+        throw new UnsupportedOperationException("language");
+    }
+
+    default void setLanguage(long tgId, String lang) throws ServiceException {
+        throw new UnsupportedOperationException("setLanguage");
+    }
+
+    default void deleteWorkspace(long tgId, String name) throws ServiceException {
+        throw new UnsupportedOperationException("deleteWorkspace");
+    }
 }

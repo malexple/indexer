@@ -15,8 +15,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.NoSuchElementException;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class InternalControllerTest {
 
@@ -71,5 +73,58 @@ class InternalControllerTest {
 
         assertThat(controller.issue(new InternalController.IssueRequest(42, "5h")).getStatusCode().value())
                 .isEqualTo(200);
+    }
+
+    @Test
+    void readAndWriteKeysAreIssuedSeparatelyAndMyDataShowsEach() throws Exception {
+        Map<String, Object> read = controller.issueRead(new InternalController.IssueRequest(42, "7d")).getBody();
+        Map<String, Object> write = controller.issueWrite(new InternalController.IssueRequest(42, "5h")).getBody();
+
+        assertThat(read).containsKeys("key", "expiresAt").containsEntry("ttl", "7d");
+        assertThat(write).containsKeys("key", "expiresAt").containsEntry("ttl", "5h");
+        Map<String, Object> me = controller.me(42);
+        assertThat(((Map<?, ?>) me.get("read")).get("ttl")).isEqualTo("7d");
+        assertThat(((Map<?, ?>) me.get("write")).get("ttl")).isEqualTo("5h");
+        assertThat(me).containsEntry("retentionHours", 24);
+    }
+
+    @Test
+    void extendingAnswersWithTheNewExpiryAndRefusesWithoutAKey() throws Exception {
+        assertThat(controller.extend(new InternalController.ResetRequest(42)).getStatusCode().value()).isEqualTo(404);
+
+        controller.issueRead(new InternalController.IssueRequest(42, "1d"));
+        ResponseEntity<Map<String, Object>> extended = controller.extend(new InternalController.ResetRequest(42));
+
+        assertThat(extended.getStatusCode().value()).isEqualTo(200);
+        assertThat(extended.getBody()).containsEntry("extended", true).containsKey("expiresAt");
+    }
+
+    @Test
+    void noRemindersForFreshKeysAndTheLanguageIsStored() throws Exception {
+        controller.issueRead(new InternalController.IssueRequest(42, "5h"));
+
+        assertThat((List<?>) controller.notices().get("notices")).isEmpty();
+        assertThat(controller.ack(new InternalController.AckRequest(List.of(1L)))).containsEntry("acked", 1);
+        assertThat(controller.lang(42)).containsEntry("lang", "en").containsEntry("chosen", false);
+
+        controller.setLang(new InternalController.LangRequest(42, "ru"));
+
+        assertThat(controller.lang(42)).containsEntry("lang", "ru").containsEntry("chosen", true);
+    }
+
+    @Test
+    void aUserDeletesOneOfTheirWorkspaces() throws Exception {
+        controller.issueRead(new InternalController.IssueRequest(42, "1d"));
+        Path file = workspaces.dbPath("1/mine");
+        Files.createDirectories(file.getParent());
+        Files.createFile(file);
+
+        assertThat(controller.deleteWorkspace(new InternalController.DeleteRequest(42, "mine")).getStatusCode().value())
+                .isEqualTo(200);
+        assertThat(file).doesNotExist();
+        assertThatThrownBy(() -> controller.deleteWorkspace(new InternalController.DeleteRequest(42, "mine")))
+                .isInstanceOf(NoSuchElementException.class);
+        assertThat(controller.deleteWorkspace(new InternalController.DeleteRequest(777, "x")).getStatusCode().value())
+                .isEqualTo(404);
     }
 }
