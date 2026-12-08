@@ -9,6 +9,7 @@ import tools.jackson.databind.json.JsonMapper;
 import java.net.InetSocketAddress;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -48,17 +49,32 @@ class HttpServiceClientTest {
     }
 
     @Test
-    void keysAreRequestedWithTheInternalKey() throws Exception {
-        answer = "{\"readKey\":\"mcp_r_a\",\"writeKey\":\"mcp_w_b\",\"statsToken\":\"mcp_s_c\","
-                + "\"ttl\":\"1d\",\"expiresAt\":\"2026-11-28T10:00:00Z\"}";
+    void aReadKeyIsRequestedWithTheInternalKey() throws Exception {
+        answer = "{\"key\":\"mcp_r_a\",\"ttl\":\"7d\",\"expiresAt\":\"2026-12-15T10:00:00Z\"}";
 
-        ServiceClient.IssuedKeys keys = client.issueKeys(1001, "1d");
+        ServiceClient.IssuedKey key = client.issueKey(1001, "read", "7d");
 
         assertThat(seenKey.get()).isEqualTo("internal-secret");
-        assertThat(seenRequest.get()).startsWith("POST /internal/keys ").contains("\"tgId\":1001").contains("\"ttl\":\"1d\"");
-        assertThat(keys.readKey()).isEqualTo("mcp_r_a");
-        assertThat(keys.writeKey()).isEqualTo("mcp_w_b");
-        assertThat(keys.expiresAt()).isEqualTo("2026-11-28T10:00:00Z");
+        assertThat(seenRequest.get()).startsWith("POST /internal/keys/read ")
+                .contains("\"tgId\":1001").contains("\"ttl\":\"7d\"");
+        assertThat(key.key()).isEqualTo("mcp_r_a");
+        assertThat(key.expiresAt()).isEqualTo("2026-12-15T10:00:00Z");
+    }
+
+    @Test
+    void aWriteKeyUsesItsOwnPath() throws Exception {
+        answer = "{\"key\":\"mcp_w_b\",\"ttl\":\"5h\",\"expiresAt\":\"2026-12-08T20:00:00Z\"}";
+
+        ServiceClient.IssuedKey key = client.issueKey(1001, "write", "5h");
+
+        assertThat(seenRequest.get()).startsWith("POST /internal/keys/write ");
+        assertThat(key.key()).isEqualTo("mcp_w_b");
+    }
+
+    @Test
+    void anUnknownScopeNeverReachesTheServer() {
+        assertThatThrownBy(() -> client.issueKey(1, "admin", "1d")).isInstanceOf(IllegalArgumentException.class);
+        assertThat(seenRequest.get()).isNull();
     }
 
     @Test
@@ -66,7 +82,7 @@ class HttpServiceClientTest {
         status = 429;
         answer = "{\"code\":\"KEY_ISSUE_LIMIT\",\"error\":\"key issue limit reached for today (5)\"}";
 
-        assertThatThrownBy(() -> client.issueKeys(1, "5h")).isInstanceOfSatisfying(ServiceException.class, e -> {
+        assertThatThrownBy(() -> client.issueKey(1, "read", "5h")).isInstanceOfSatisfying(ServiceException.class, e -> {
             assertThat(e.status()).isEqualTo(429);
             assertThat(e.code()).isEqualTo("KEY_ISSUE_LIMIT");
         });
@@ -84,21 +100,83 @@ class HttpServiceClientTest {
     }
 
     @Test
-    void myDataIsParsed() throws Exception {
-        answer = "{\"registered\":true,\"active\":true,\"ttl\":\"1d\",\"expiresAt\":\"2026-11-28T10:00:00Z\","
-                + "\"workspaces\":[{\"name\":\"indexer\",\"seq\":2,\"projects\":[\"indexer\"],\"bytes\":1048576}],"
-                + "\"usage\":{\"uploads\":1,\"patches\":0,\"writeBytes\":10,\"requests\":4,\"keyIssues\":1},"
-                + "\"limits\":{\"uploadsPerDay\":10,\"writeBytesPerDay\":314572800,\"patchIntervalSeconds\":30,"
-                + "\"requestsPerDay\":5000,\"keyIssuesPerDay\":5,\"maxWorkspaces\":3,\"maxDbBytes\":20971520}}";
+    void extendingReturnsTheNewExpiryAndAMissingKeyKeepsItsCode() throws Exception {
+        answer = "{\"extended\":true,\"expiresAt\":\"2026-12-15T10:00:00Z\"}";
 
-        ServiceClient.Me me = client.me(42);
+        assertThat(client.extendRead(42)).isEqualTo("2026-12-15T10:00:00Z");
+        assertThat(seenRequest.get()).startsWith("POST /internal/keys/extend ").contains("\"tgId\":42");
+
+        status = 404;
+        answer = "{\"code\":\"NO_ACTIVE_KEY\",\"error\":\"none\"}";
+        assertThatThrownBy(() -> client.extendRead(42)).isInstanceOfSatisfying(ServiceException.class,
+                e -> assertThat(e.code()).isEqualTo("NO_ACTIVE_KEY"));
+    }
+
+    @Test
+    void theAccountIsParsed() throws Exception {
+        answer = """
+                {"registered":true,"active":true,"ttl":"7d","expiresAt":"2026-12-15T10:00:00Z",
+                 "read":{"ttl":"7d","expiresAt":"2026-12-15T10:00:00Z"},
+                 "retentionHours":24,
+                 "workspaces":[{"name":"indexer","seq":2,"projects":["indexer"],"bytes":1048576,
+                                "deleteAt":"2026-12-09T10:00:00Z"}],
+                 "usage":{"uploads":1,"patches":0,"writeBytes":10,"requests":4,"keyIssues":1},
+                 "limits":{"uploadsPerDay":10,"writeBytesPerDay":314572800,"patchIntervalSeconds":30,
+                           "requestsPerDay":5000,"keyIssuesPerDay":5,"maxWorkspaces":3,"maxDbBytes":20971520}}
+                """;
+
+        ServiceClient.Account account = client.account(42);
 
         assertThat(seenRequest.get()).startsWith("GET /internal/me?tgId=42");
-        assertThat(me.active()).isTrue();
-        assertThat(me.workspaces()).hasSize(1);
-        assertThat(me.workspaces().get(0).projects()).containsExactly("indexer");
-        assertThat(me.usage().requests()).isEqualTo(4);
-        assertThat(me.limits().requestsPerDay()).isEqualTo(5000);
+        assertThat(account.registered()).isTrue();
+        assertThat(account.read().ttl()).isEqualTo("7d");
+        assertThat(account.write()).isNull();
+        assertThat(account.retentionHours()).isEqualTo(24);
+        assertThat(account.workspaces()).hasSize(1);
+        assertThat(account.workspaces().get(0).projects()).containsExactly("indexer");
+        assertThat(account.workspaces().get(0).deleteAt()).isEqualTo("2026-12-09T10:00:00Z");
+        assertThat(account.usage().requests()).isEqualTo(4);
+        assertThat(account.limits().requestsPerDay()).isEqualTo(5000);
+    }
+
+    @Test
+    void remindersAreParsedAndAcknowledged() throws Exception {
+        answer = """
+                {"notices":[{"keyId":7,"tgId":100,"ttl":"1d","expiresAt":"2026-12-09T10:00:00Z","lang":"ru"}]}
+                """;
+
+        List<ServiceClient.Notice> notices = client.notices();
+
+        assertThat(notices).containsExactly(new ServiceClient.Notice(7, 100, "1d", "2026-12-09T10:00:00Z", "ru"));
+
+        answer = "{\"acked\":2}";
+        client.acknowledge(List.of(7L, 8L));
+        assertThat(seenRequest.get()).startsWith("POST /internal/notices/ack ").contains("\"keyIds\":[7,8]");
+
+        seenRequest.set(null);
+        client.acknowledge(List.of());
+        assertThat(seenRequest.get()).isNull();
+    }
+
+    @Test
+    void theLanguageIsReadAndSaved() throws Exception {
+        answer = "{\"lang\":\"ru\",\"chosen\":true}";
+        assertThat(client.language(42)).isEqualTo("ru");
+        assertThat(seenRequest.get()).startsWith("GET /internal/lang?tgId=42");
+
+        client.setLanguage(42, "en");
+        assertThat(seenRequest.get()).startsWith("POST /internal/lang ")
+                .contains("\"tgId\":42").contains("\"lang\":\"en\"");
+    }
+
+    @Test
+    void aDatabaseIsDeletedByName() throws Exception {
+        answer = "{\"deleted\":true,\"name\":\"indexer\"}";
+
+        client.deleteWorkspace(42, "indexer");
+
+        assertThat(seenRequest.get()).startsWith("POST /internal/workspaces/delete ")
+                .contains("\"tgId\":42").contains("\"name\":\"indexer\"");
     }
 
     @Test

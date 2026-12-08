@@ -32,57 +32,6 @@ public class HttpServiceClient implements ServiceClient {
     }
 
     @Override
-    public IssuedKeys issueKeys(long tgId, String ttl) throws ServiceException {
-        ObjectNode body = json.createObjectNode();
-        body.put("tgId", tgId);
-        body.put("ttl", ttl);
-        JsonNode r = send("POST", "/internal/keys", body);
-        return new IssuedKeys(str(r.path("readKey")), str(r.path("writeKey")), str(r.path("statsToken")),
-                str(r.path("ttl")), str(r.path("expiresAt")));
-    }
-
-    @Override
-    public ResetResult reset(long tgId) throws ServiceException {
-        ObjectNode body = json.createObjectNode();
-        body.put("tgId", tgId);
-        JsonNode r = send("POST", "/internal/reset", body);
-        return new ResetResult(r.path("reset").asBoolean(), r.path("deletedFiles").intValue());
-    }
-
-    @Override
-    public Me me(long tgId) throws ServiceException {
-        JsonNode r = send("GET", "/internal/me?tgId=" + tgId, null);
-        List<WorkspaceView> workspaces = new ArrayList<>();
-        for (JsonNode w : r.path("workspaces")) {
-            List<String> projects = new ArrayList<>();
-            for (JsonNode p : w.path("projects")) {
-                projects.add(str(p));
-            }
-            workspaces.add(new WorkspaceView(str(w.path("name")), w.path("seq").longValue(), projects,
-                    w.path("bytes").longValue()));
-        }
-        JsonNode u = r.path("usage");
-        JsonNode l = r.path("limits");
-        return new Me(r.path("registered").asBoolean(), r.path("active").asBoolean(), str(r.path("ttl")),
-                str(r.path("expiresAt")), workspaces,
-                new Usage(u.path("uploads").longValue(), u.path("patches").longValue(),
-                        u.path("writeBytes").longValue(), u.path("requests").longValue(),
-                        u.path("keyIssues").longValue()),
-                new Limits(l.path("uploadsPerDay").longValue(), l.path("writeBytesPerDay").longValue(),
-                        l.path("patchIntervalSeconds").longValue(), l.path("requestsPerDay").longValue(),
-                        l.path("keyIssuesPerDay").longValue(), l.path("maxWorkspaces").longValue(),
-                        l.path("maxDbBytes").longValue()));
-    }
-
-    @Override
-    public Stats stats() throws ServiceException {
-        JsonNode r = send("GET", "/internal/stats", null);
-        JsonNode pairs = r.path("activePairs");
-        return new Stats(r.path("registered").longValue(), r.path("activeUsers").longValue(),
-                pairs.path("5h").longValue(), pairs.path("1d").longValue(), pairs.path("7d").longValue());
-    }
-
-    @Override
     public IssuedKey issueKey(long tgId, String scope, String ttl) throws ServiceException {
         if (!"read".equals(scope) && !"write".equals(scope)) {
             throw new IllegalArgumentException("scope must be read or write");
@@ -169,6 +118,22 @@ public class HttpServiceClient implements ServiceClient {
         body.put("tgId", tgId);
         body.put("name", name);
         send("POST", "/internal/workspaces/delete", body);
+    }
+
+    @Override
+    public ResetResult reset(long tgId) throws ServiceException {
+        ObjectNode body = json.createObjectNode();
+        body.put("tgId", tgId);
+        JsonNode r = send("POST", "/internal/reset", body);
+        return new ResetResult(r.path("reset").asBoolean(), r.path("deletedFiles").intValue());
+    }
+
+    @Override
+    public Stats stats() throws ServiceException {
+        JsonNode r = send("GET", "/internal/stats", null);
+        JsonNode pairs = r.path("activePairs");
+        return new Stats(r.path("registered").longValue(), r.path("activeUsers").longValue(),
+                pairs.path("5h").longValue(), pairs.path("1d").longValue(), pairs.path("7d").longValue());
     }
 
     private static KeyView keyView(JsonNode node) {

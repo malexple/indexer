@@ -46,13 +46,12 @@ class BotHandlerTest {
                 new Limits(10, 300 * 1048576L, 30, 5000, 5, 3, 20 * 1048576L));
 
         @Override
-        public IssuedKeys issueKeys(long tgId, String ttl) {
-            throw new UnsupportedOperationException();
+        public List<Notice> notices() {
+            return List.of();
         }
 
         @Override
-        public Me me(long tgId) {
-            throw new UnsupportedOperationException();
+        public void acknowledge(List<Long> keyIds) {
         }
 
         @Override

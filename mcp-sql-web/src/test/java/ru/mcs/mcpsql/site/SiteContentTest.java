@@ -88,4 +88,11 @@ class SiteContentTest {
     void theRussianAddressForwardsToTheRussianPage() {
         assertThat(new SiteController().russian()).isEqualTo("forward:/ru/index.html");
     }
+
+    @Test
+    void bothPagesLinkToTheProject() throws IOException {
+        for (String page : List.of("/static/index.html", "/static/ru/index.html")) {
+            assertThat(resource(page)).as(page).contains("href=\"https://github.com/malexple/indexer\"");
+        }
+    }
 }
