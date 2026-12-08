@@ -3,14 +3,20 @@ package ru.mcs.mcpsql.users;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
+import ru.mcs.mcpsql.config.MultiUserProperties;
 import ru.mcs.mcpsql.workspace.WorkspaceService;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.time.Instant;
+import java.util.NoSuchElementException;
+import java.util.Optional;
 
 /**
- * Deletes the databases of users whose keys have run out and then the expired key rows. The user row with the
- * Telegram id and the usage counters stays. Directories of unknown owners are removed as well.
+ * Deletes every workspace on its own schedule: a fixed time (mcpsql.multi.db-retention-hours, 24 by default) after
+ * its last full upload, whatever the state of the keys. Patches and reads do not restart the clock. A workspace
+ * the server has not seen yet gets a full period from the first time it is seen. Keys of users who have no live
+ * key left are cleaned up as well; the user row with the Telegram id and the counters stays.
  */
 public class ExpiryJob {
 
@@ -18,10 +24,14 @@ public class ExpiryJob {
 
     private final KeyService keys;
     private final WorkspaceService workspaces;
+    private final UsageService usage;
+    private final MultiUserProperties properties;
 
-    public ExpiryJob(KeyService keys, WorkspaceService workspaces) {
+    public ExpiryJob(KeyService keys, WorkspaceService workspaces, UsageService usage, MultiUserProperties properties) {
         this.keys = keys;
         this.workspaces = workspaces;
+        this.usage = usage;
+        this.properties = properties;
     }
 
     @Scheduled(initialDelay = 30_000, fixedDelay = 60_000)
@@ -29,23 +39,35 @@ public class ExpiryJob {
         try {
             int deleted = cleanup(Instant.now());
             if (deleted > 0) {
-                LOG.info("expired workspaces deleted: {} files", deleted);
+                LOG.info("workspaces past their retention deleted: {}", deleted);
             }
         } catch (IOException | RuntimeException e) {
             LOG.warn("cleanup failed: {}", e.getMessage());
         }
     }
 
-    /** Returns the number of database files deleted. */
+    /** Returns the number of databases deleted. */
     public int cleanup(Instant now) throws IOException {
-        if (keys.stats(now).registered() == 0) {
-            return 0;
-        }
+        Duration keep = Duration.ofHours(properties.dbRetentionHours());
         int deleted = 0;
         for (long owner : workspaces.ownersOnDisk()) {
-            if (!keys.hasActiveKeys(owner, now)) {
-                deleted += workspaces.deleteAllOf(owner);
+            for (String name : workspaces.list(owner)) {
+                Optional<Instant> uploaded = usage.databaseUploadedAt(owner, name);
+                if (uploaded.isEmpty()) {
+                    usage.trackDatabase(owner, name, now);
+                    continue;
+                }
+                if (!uploaded.get().plus(keep).isAfter(now)) {
+                    try {
+                        workspaces.delete(owner + "/" + name);
+                        deleted++;
+                    } catch (NoSuchElementException e) {
+                        // already gone
+                    }
+                    usage.forgetDatabase(owner, name);
+                }
             }
+            workspaces.removeUserDirIfEmpty(owner);
         }
         for (long userId : keys.usersWithoutActiveKeys(now)) {
             keys.purgeKeys(userId, now);

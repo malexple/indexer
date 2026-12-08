@@ -33,7 +33,8 @@ public class MultiUserConfig {
     }
 
     @Bean
-    public ExpiryJob expiryJob(KeyService keys, WorkspaceService workspaces) {
-        return new ExpiryJob(keys, workspaces);
+    public ExpiryJob expiryJob(KeyService keys, WorkspaceService workspaces, UsageService usage,
+                               MultiUserProperties properties) {
+        return new ExpiryJob(keys, workspaces, usage, properties);
     }
 }

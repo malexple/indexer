@@ -98,7 +98,9 @@ public class WorkspaceController {
         usage.checkUpload(owner, Instant.now());
         Counting in = new Counting(request.getInputStream());
         try {
-            return workspaces.putDatabase(key, in);
+            WorkspaceInfo info = workspaces.putDatabase(key, in);
+            usage.recordDatabase(owner, workspace, Instant.now());
+            return info;
         } finally {
             usage.recordUpload(owner, in.count(), Instant.now());
         }
@@ -127,6 +129,9 @@ public class WorkspaceController {
     @DeleteMapping("/api/workspaces/{workspace}")
     public Map<String, Object> delete(@PathVariable String workspace, HttpServletRequest request) throws IOException {
         workspaces.delete(key(request, workspace));
+        if (usage != null) {
+            usage.forgetDatabase(owner(request), workspace);
+        }
         return Map.of("workspace", workspace, "deleted", true);
     }
 

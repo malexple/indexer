@@ -259,6 +259,17 @@ public class WorkspaceService {
         }
     }
 
+    /** Removes the user's directory when no workspace is left in it; a directory with files stays. */
+    public void removeUserDirIfEmpty(long owner) throws IOException {
+        synchronized (lock("owner:" + owner)) {
+            try {
+                Files.deleteIfExists(userDir(owner));
+            } catch (java.nio.file.DirectoryNotEmptyException e) {
+                // a workspace was uploaded in the meantime
+            }
+        }
+    }
+
     /** Deletes every workspace of one user; returns how many files went away. */
     public int deleteAllOf(long owner) throws IOException {
         synchronized (lock("owner:" + owner)) {

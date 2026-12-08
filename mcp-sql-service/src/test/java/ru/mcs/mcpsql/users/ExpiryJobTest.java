@@ -28,23 +28,25 @@ class ExpiryJobTest {
     Path tmp;
 
     private MultiUserProperties properties;
-    private ServiceProperties service;
     private UserDb db;
     private KeyService keys;
+    private UsageService usage;
     private WorkspaceService workspaces;
     private ExpiryJob job;
 
     @BeforeEach
     void setUp() throws IOException {
         properties = MultiUserProperties.of(true, 50, 5).withMinFreeDiskMb(0);
-        service = new ServiceProperties(tmp.resolve("data"), "r", "w", 8000, 3, 200, 50);
+        ServiceProperties service = new ServiceProperties(tmp.resolve("data"), "r", "w", 8000, 3, 200, 50);
         db = new UserDb(tmp.resolve("data/system/user.db"));
         keys = new KeyService(db, properties);
+        usage = new UsageService(db, properties);
         workspaces = new WorkspaceService(service, properties);
-        job = new ExpiryJob(keys, workspaces);
+        job = new ExpiryJob(keys, workspaces, usage, properties);
     }
 
-    private void upload(long owner, String name) throws Exception {
+    /** Puts a database on disk without telling the usage service. */
+    private void put(long owner, String name) throws Exception {
         Path file = tmp.resolve("up-" + System.nanoTime() + ".db");
         try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + file); Statement s = c.createStatement()) {
             s.execute("CREATE TABLE meta (scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT, PRIMARY KEY (scope, key))");
@@ -57,54 +59,81 @@ class ExpiryJobTest {
         }
     }
 
-    @Test
-    void databasesOfExpiredUsersGoAndTheUserRecordStays() throws Exception {
-        long shortLived = keys.issue(1, TtlKind.H5, T0).userId();
-        long longLived = keys.issue(2, TtlKind.D7, T0).userId();
-        upload(shortLived, "a");
-        upload(shortLived, "b");
-        upload(longLived, "a");
-
-        assertThat(job.cleanup(T0.plus(Duration.ofHours(1)))).isZero();
-        assertThat(workspaces.list(shortLived)).containsExactly("a", "b");
-
-        assertThat(job.cleanup(T0.plus(Duration.ofHours(6)))).isEqualTo(2);
-        assertThat(workspaces.list(shortLived)).isEmpty();
-        assertThat(workspaces.list(longLived)).containsExactly("a");
-        assertThat(workspaces.ownersOnDisk()).containsExactly(longLived);
-
-        Instant later = T0.plus(Duration.ofHours(6));
-        assertThat(keys.usersWithoutActiveKeys(later)).isEmpty();
-        assertThat(keys.stats(later).registered()).isEqualTo(2);
-        assertThat(keys.stats(later).activeUsers()).isEqualTo(1);
-
-        assertThat(job.cleanup(later)).isZero();
+    private void upload(long owner, String name, Instant at) throws Exception {
+        put(owner, name);
+        usage.recordDatabase(owner, name, at);
     }
 
     @Test
-    void aUserWhoGotNewKeysKeepsTheDatabases() throws Exception {
-        long id = keys.issue(1, TtlKind.H5, T0).userId();
-        upload(id, "a");
-        keys.issue(1, TtlKind.D1, T0.plus(Duration.ofHours(6)));
+    void everyWorkspaceGoesOnItsOwnScheduleWhateverTheKeys() throws Exception {
+        IssuedKeys issued = keys.issue(1, TtlKind.D7, T0);
+        long id = issued.userId();
+        upload(id, "a", T0);
+        upload(id, "b", T0.plus(Duration.ofHours(10)));
 
-        assertThat(job.cleanup(T0.plus(Duration.ofHours(7)))).isZero();
-        assertThat(workspaces.list(id)).containsExactly("a");
-    }
+        assertThat(job.cleanup(T0.plus(Duration.ofHours(23)))).isZero();
+        assertThat(workspaces.list(id)).containsExactly("a", "b");
 
-    @Test
-    void directoriesOfUnknownOwnersAreRemoved() throws Exception {
-        keys.issue(1, TtlKind.D7, T0);
-        upload(999, "orphan");
+        assertThat(job.cleanup(T0.plus(Duration.ofHours(25)))).isEqualTo(1);
+        assertThat(workspaces.list(id)).containsExactly("b");
+        assertThat(keys.authenticate(issued.readKey(), T0.plus(Duration.ofHours(25)))).isPresent();
 
-        assertThat(job.cleanup(T0)).isEqualTo(1);
+        assertThat(job.cleanup(T0.plus(Duration.ofHours(35)))).isEqualTo(1);
+        assertThat(workspaces.list(id)).isEmpty();
         assertThat(workspaces.ownersOnDisk()).isEmpty();
     }
 
     @Test
-    void anEmptyUserDatabaseDeletesNothing() throws Exception {
-        upload(5, "a");
+    void aNewFullUploadRestartsTheClock() throws Exception {
+        long id = keys.issue(1, TtlKind.D7, T0).userId();
+        upload(id, "a", T0);
+        upload(id, "a", T0.plus(Duration.ofHours(20)));
+
+        assertThat(job.cleanup(T0.plus(Duration.ofHours(25)))).isZero();
+        assertThat(job.cleanup(T0.plus(Duration.ofHours(45)))).isEqualTo(1);
+    }
+
+    @Test
+    void patchesDoNotRestartTheClock() throws Exception {
+        long id = keys.issue(1, TtlKind.D7, T0).userId();
+        upload(id, "a", T0);
+        usage.recordPatch(id, 100, T0.plus(Duration.ofHours(20)));
+
+        assertThat(usage.databaseUploadedAt(id, "a")).contains(T0);
+        assertThat(job.cleanup(T0.plus(Duration.ofHours(25)))).isEqualTo(1);
+    }
+
+    @Test
+    void aWorkspaceTheServerHasNotSeenGetsAFullPeriodFromTheFirstSighting() throws Exception {
+        put(5, "a");
 
         assertThat(job.cleanup(T0)).isZero();
-        assertThat(workspaces.list(5)).containsExactly("a");
+        assertThat(job.cleanup(T0.plus(Duration.ofHours(23)))).isZero();
+        assertThat(job.cleanup(T0.plus(Duration.ofHours(25)))).isEqualTo(1);
+    }
+
+    @Test
+    void theRetentionIsAServerSetting() throws Exception {
+        ExpiryJob shortJob = new ExpiryJob(keys, workspaces, usage, properties.withDbRetentionHours(5));
+        upload(7, "a", T0);
+
+        assertThat(shortJob.cleanup(T0.plus(Duration.ofHours(4)))).isZero();
+        assertThat(shortJob.cleanup(T0.plus(Duration.ofHours(5)))).isEqualTo(1);
+    }
+
+    @Test
+    void deadKeysArePurgedButTheUserRecordStays() {
+        keys.issue(1, TtlKind.H5, T0);
+        Instant later = T0.plus(Duration.ofHours(6));
+        assertThat(keys.usersWithoutActiveKeys(later)).hasSize(1);
+
+        try {
+            job.cleanup(later);
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+
+        assertThat(keys.usersWithoutActiveKeys(later)).isEmpty();
+        assertThat(keys.stats(later).registered()).isEqualTo(1);
     }
 }

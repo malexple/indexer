@@ -2,7 +2,7 @@ package ru.mcs.mcpsql.users;
 
 import java.time.Duration;
 
-/** How long a pair of keys (and with it the user's databases) lives. */
+/** How long a key lives. */
 public enum TtlKind {
     H5("5h", Duration.ofHours(5)),
     D1("1d", Duration.ofDays(1)),
@@ -22,6 +22,11 @@ public enum TtlKind {
 
     public Duration duration() {
         return duration;
+    }
+
+    /** How long before the end of a read key the user is reminded to extend it. */
+    public Duration noticeLead() {
+        return this == D7 ? Duration.ofHours(24) : Duration.ofHours(1);
     }
 
     public static TtlKind parse(String value) {

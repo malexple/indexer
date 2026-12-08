@@ -9,6 +9,7 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 
 import static ru.mcs.mcpsql.users.Sql.longOf;
 import static ru.mcs.mcpsql.users.Sql.update;
@@ -71,6 +72,40 @@ public class UsageService {
             throw new QuotaException(QuotaException.Kind.REQUEST_LIMIT,
                     "daily request limit reached (" + properties.requestsPerDay() + ")");
         }
+    }
+
+    /** A full database was uploaded: the retention clock of this workspace restarts. */
+    public synchronized void recordDatabase(long userId, String name, Instant now) {
+        write(c -> update(c, "INSERT INTO db_uploads(user_id, name, uploaded_at) VALUES (?, ?, ?) "
+                + "ON CONFLICT(user_id, name) DO UPDATE SET uploaded_at = excluded.uploaded_at",
+                userId, name, now.getEpochSecond()));
+    }
+
+    /** Starts the clock of a workspace the server has not recorded yet; an existing date stays. */
+    public synchronized void trackDatabase(long userId, String name, Instant now) {
+        write(c -> update(c, "INSERT INTO db_uploads(user_id, name, uploaded_at) VALUES (?, ?, ?) "
+                + "ON CONFLICT(user_id, name) DO NOTHING", userId, name, now.getEpochSecond()));
+    }
+
+    public synchronized void forgetDatabase(long userId, String name) {
+        write(c -> update(c, "DELETE FROM db_uploads WHERE user_id = ? AND name = ?", userId, name));
+    }
+
+    public Optional<Instant> databaseUploadedAt(long userId, String name) {
+        try (Connection c = db.open();
+             var ps = c.prepareStatement("SELECT uploaded_at FROM db_uploads WHERE user_id = ? AND name = ?")) {
+            ps.setLong(1, userId);
+            ps.setString(2, name);
+            try (var rs = ps.executeQuery()) {
+                return rs.next() ? Optional.of(Instant.ofEpochSecond(rs.getLong(1))) : Optional.empty();
+            }
+        } catch (SQLException e) {
+            throw new IllegalStateException("cannot read the upload date: " + e.getMessage(), e);
+        }
+    }
+
+    public int retentionHours() {
+        return properties.dbRetentionHours();
     }
 
     public UsageToday today(long userId, Instant now) {

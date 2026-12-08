@@ -63,13 +63,13 @@ class KeyServiceTest {
         IssuedKeys issued = keys.issue(111, TtlKind.D1, T0);
 
         try (Connection c = db.open();
-             PreparedStatement ps = c.prepareStatement("SELECT COUNT(*) FROM key_pairs WHERE read_hash = ?")) {
+             PreparedStatement ps = c.prepareStatement("SELECT COUNT(*) FROM keys WHERE hash = ?")) {
             ps.setBytes(1, issued.readKey().getBytes(StandardCharsets.UTF_8));
             try (ResultSet rs = ps.executeQuery()) {
                 rs.next();
                 assertThat(rs.getLong(1)).isZero();
             }
-            try (Statement s = c.createStatement(); ResultSet rs = s.executeQuery("SELECT length(read_hash) FROM key_pairs")) {
+            try (Statement s = c.createStatement(); ResultSet rs = s.executeQuery("SELECT length(hash) FROM keys WHERE scope = 'read'")) {
                 rs.next();
                 assertThat(rs.getInt(1)).isEqualTo(32);
             }
